@@ -20,7 +20,7 @@ Thank you for your interest in contributing to **LookMatch**! Whether you are a 
 
 - **Python 3.11+**
 - **Adobe Lightroom Classic 12.0+** (for testing the Lua plugin end-to-end)
-- **VS Code / LuaLS** *(optional, recommended)* — `.luarc.json` is pre-configured for Lua 5.1 and [`tools/lightroom-sdk-types`](tools/lightroom-sdk-types/).
+- **VS Code / LuaLS** *(optional, recommended)*: `.luarc.json` is pre-configured for Lua 5.1 and [`tools/lightroom-sdk-types`](tools/lightroom-sdk-types/).
 
 ### 1. Clone & Set Up the Python Engine
 
@@ -61,7 +61,7 @@ This builds `lookmatch.exe` via PyInstaller and syncs it to `plugin\LookMatch.lr
 ### Python Engine (`engine/lookmatch/`)
 - Keep algorithmic thresholds and magic numbers centralized in `engine/lookmatch/config.py`.
 - Keep Lightroom SDK parameter definitions and safety clamps in `engine/lookmatch/params.py` (single source of truth).
-- Maintain 100% offline execution—do not add telemetry or network calls.
+- Maintain 100% offline execution. Do not add telemetry or network calls.
 - Write `pytest` unit tests for new estimators, bug fixes, or CLI changes.
 
 ### Lightroom Classic Lua Plugin (`plugin/LookMatch.lrdevplugin/`)

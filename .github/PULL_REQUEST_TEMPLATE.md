@@ -17,7 +17,7 @@
 ## Verification & Testing
 
 - [ ] Ran `pytest engine/tests -v` and verified all tests pass
-- [ ] Verified in Adobe Lightroom Classic *(if Lua plugin or preset export was changed)* — Version: `___`
+- [ ] Verified in Adobe Lightroom Classic *(if Lua plugin or preset export was changed)*, Version: `___`
 - [ ] Confirmed no hardcoded personal paths, credentials, or large binary/image fixtures were committed
 - [ ] Updated relevant documentation (`README.md`, `CHANGELOG.md`, `docs/`) if needed
 

@@ -95,7 +95,7 @@
     <!-- Short description -->
     <text x="2" y="320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" fill="#94A3B8">Turn any reference image into editable Lightroom</text>
     <text x="2" y="348" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" fill="#94A3B8">Develop sliders, skin-safe grades, and XMP presets</text>
-    <text x="2" y="376" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" fill="#94A3B8">— 100% offline with one-click undo.</text>
+    <text x="2" y="376" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" fill="#94A3B8">100% offline with one-click undo.</text>
 
     <!-- Feature pills -->
     <g transform="translate(0, 418)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="600">

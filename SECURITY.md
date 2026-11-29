@@ -17,7 +17,7 @@ LookMatch is designed to run **100% offline** on your local machine:
 
 ## Reporting a Vulnerability
 
-If you discover a security issue—such as command-injection edge cases in shell argument quoting (`Engine.lua`), unsafe file path handling (`preset.py` / `Preset.lua`), or XML/XMP parsing issues (`xmp.py`)—please report it responsibly:
+If you discover a security issue (such as command-injection edge cases in shell argument quoting in `Engine.lua`, unsafe file path handling in `preset.py` / `Preset.lua`, or XML/XMP parsing issues in `xmp.py`), please report it responsibly:
 
 1. **Do not** open a public GitHub Issue containing exploit details.
 2. Use GitHub's **Private Vulnerability Reporting** feature under the repository's **Security** tab (if enabled), or open a minimal issue asking the maintainer for a private contact channel.

@@ -7,7 +7,11 @@
 
   <h1>LookMatch</h1>
 
-  <p><strong>Reference-driven color grading for Adobe Lightroom Classic — 100% offline, fully editable Develop sliders, one-click undo.</strong></p>
+  <p><strong>Reference-driven color grading for Adobe Lightroom Classic. 100% offline, fully editable Develop sliders, and one-click undo.</strong></p>
+
+  <p>
+    <strong>English</strong> | <a href="README.id.md">Bahasa Indonesia</a>
+  </p>
 
   <p>
     <img src="https://img.shields.io/badge/Version-0.5.0-F97316?style=flat-square" alt="Version 0.5.0">
@@ -33,7 +37,7 @@
 
 ## Project Overview
 
-**LookMatch** is an open-source **Adobe Lightroom Classic** plugin paired with a local Python computer-vision engine. Pick any reference photo whose color grade you admire—whether a JPEG/PNG/WebP saved from the web or another edited photo in your Lightroom catalog—and LookMatch estimates the native Lightroom Develop sliders needed to bring that tone, contrast, white balance, color grading, and HSL balance onto your own RAW or JPEG photos.
+**LookMatch** is an open-source **Adobe Lightroom Classic** plugin paired with a local Python computer-vision engine. Pick any reference photo whose color grade you admire, whether a JPEG/PNG/WebP saved from the web or another edited photo in your Lightroom catalog, and LookMatch estimates the native Lightroom Develop sliders needed to bring that tone, contrast, white balance, color grading, and HSL balance onto your own RAW or JPEG photos.
 
 Unlike black-box filters or baked 3D LUTs, LookMatch writes directly to standard **Lightroom Classic Develop parameters**. Every result stays completely editable, non-destructive, recorded as a single History step, and reversible with a single `Ctrl+Z` (or `Cmd+Z`). Everything runs locally on your machine with zero cloud uploads.
 
@@ -43,15 +47,15 @@ Unlike black-box filters or baked 3D LUTs, LookMatch writes directly to standard
 
 ## Why LookMatch?
 
-Photographers regularly gather color inspiration from editorial shoots, film stills, or portfolios—only to spend 15–30 minutes manually nudging dozens of sliders in Lightroom's Reference View by trial and error.
+Photographers regularly gather color inspiration from editorial shoots, film stills, or portfolios, only to spend 15 to 30 minutes manually nudging dozens of sliders in Lightroom's Reference View by trial and error.
 
 | Challenge | How LookMatch Solves It |
 |---|---|
-| **Reference photos from the web have no edit metadata** | Analyzes pixel-level luminance curves, near-neutral chromaticity, zone tinting, and per-band HSL distributions in CIELAB space—and automatically checks for embedded `crs:` XMP metadata first when present. |
+| **Reference photos from the web have no edit metadata** | Analyzes pixel-level luminance curves, near-neutral chromaticity, zone tinting, and per-band HSL distributions in CIELAB space, and automatically checks for embedded `crs:` XMP metadata first when present. |
 | **Scene content differs from your photo** | Rather than copying naive average colors (which breaks when matching a beach reference to a street portrait), LookMatch weights near-neutral pixels for White Balance & Color Grading and only adjusts HSL bands present in both images. |
 | **Locked LUTs & third-party apps break workflow** | Outputs native Lightroom Classic Develop sliders and clean `.xmp` Develop Presets directly inside your catalog. No round-tripping to external editors. |
 | **Color matching ruins skin tones on portraits** | Automatic YCrCb skin detection protects faces whenever skin exceeds 3% of the frame, excluding skin pixels from WB/Color Grading estimation and bounding Orange/Red HSL shifts. |
-| **Privacy & subscription fatigue** | 100% offline local execution. No accounts, no telemetry, no images ever leave your computer. |
+| **Privacy & subscription fatigue** | 100% offline local execution. No accounts, no telemetry, and no images ever leave your computer. |
 
 ---
 
@@ -62,17 +66,17 @@ Photographers regularly gather color inspiration from editorial shoots, film sti
 - **Strength Blending (`0–100%`):** Scales every estimated slider smoothly from your photo's current baseline (`final = baseline + k × (estimated − baseline)`), defaulting to `80%`.
 - **Selective Slider Groups:** Toggle any combination of 5 groups (**Tone & Contrast**, **White Balance**, **Color Grading**, **HSL & Saturation**, **Grain/Vignette**). Unchecked groups are strictly excluded by both the Python engine and Lua plugin so untouched sliders remain intact.
 - **Automatic Skin-Tone Protection:** Built-in YCrCb skin masking (`Auto > 3%`, `Always On`, or `Off`) keeps portrait skin natural even when matching strongly tinted references.
-- **Catalog Photo as Reference:** Select 2 or more photos in Lightroom Classic and use the first selected photo as the reference for the rest—no disk browsing required.
+- **Catalog Photo as Reference:** Select 2 or more photos in Lightroom Classic and use the first selected photo as the reference for the rest, with no disk browsing required.
 - **Embedded XMP Shortcut:** Detects existing Lightroom/Camera Raw `crs:` metadata in reference files and asks whether to apply the exact embedded settings or run pixel analysis instead.
 - **Batch Processing with Reference Caching & Safe Cancellation:** Process dozens of photos in one run. Reference statistics are cached (`.npz`) after the first photo, per-photo errors are isolated so one offline file won't abort the batch, and clicking cancel cleans up all temporary files safely.
-- **Clean `.xmp` Develop Preset Export:** Optionally save the resulting look as a validated Camera Raw PV `15.4` `.xmp` Develop Preset under the **LookMatch** preset group—containing only LookMatch color/tone sliders (never crop, camera profiles, lens corrections, or local masks).
+- **Clean `.xmp` Develop Preset Export:** Optionally save the resulting look as a validated Camera Raw PV `15.4` `.xmp` Develop Preset under the **LookMatch** preset group, containing only LookMatch color/tone sliders (never crop, camera profiles, lens corrections, or local masks).
 - **Standalone CLI & Simulation Tools:** Developers and power users can run `lookmatch analyze`, `lookmatch simulate`, and `lookmatch export-preset` directly from the command line.
 
 ---
 
 ## How It Works
 
-LookMatch splits responsibilities cleanly between a lightweight **Lua 5.1 Lightroom Classic plugin** and a self-contained **Python computer-vision engine** bundled via PyInstaller. Communication uses temporary session directories and JSON contracts—no local servers, open ports, or network calls.
+LookMatch splits responsibilities cleanly between a lightweight **Lua 5.1 Lightroom Classic plugin** and a self-contained **Python computer-vision engine** bundled via PyInstaller. Communication uses temporary session directories and JSON contracts, with no local servers, open ports, or network calls.
 
 ```mermaid
 flowchart LR
@@ -106,11 +110,11 @@ flowchart LR
 
 1. **Preprocess:** Resizes reference and target previews to a `512 px` long edge, converts sRGB to CIELAB, and discards clipped pixels (`L* < 1` or `L* > 99`).
 2. **Skin Masking:** Detects skin-tone regions in YCrCb space with an RGB chroma guard (`R - B >= 18`). In `auto` mode, protection activates whenever target skin exceeds `3%`.
-3. **Tone & Contrast:** Performs smoothed L\* CDF histogram matching to estimate `Exposure2012`, `Contrast2012`, `Highlights2012`, `Shadows2012`, `Whites2012`, `Blacks2012`, and a monotonic 5–7 point residual `ToneCurvePV2012`.
+3. **Tone & Contrast:** Performs smoothed L\* CDF histogram matching to estimate `Exposure2012`, `Contrast2012`, `Highlights2012`, `Shadows2012`, `Whites2012`, `Blacks2012`, and a monotonic 5 to 7 point residual `ToneCurvePV2012`.
 4. **Global White Balance:** Compares chroma-weighted near-neutral midtone pixels (`a*`, `b*`) to estimate `Temperature` / `Tint` (RAW) or `IncrementalTemperature` / `IncrementalTint` (non-RAW).
 5. **3-Zone Color Grading:** Splits pixels into Shadows (`L* < 30`), Midtones (`30–70`), and Highlights (`L* > 70`), computing near-neutral hue/saturation vectors for Lightroom's Color Grading wheels.
 6. **Global Saturation & Vibrance:** Compares chroma percentiles to separate subtle low-chroma lift (`Vibrance`) from global chroma shifts (`Saturation`).
-7. **Per-Band HSL (8 Bands):** Measures median Hue, Saturation, and Luminance deltas across Red, Orange, Yellow, Green, Aqua, Blue, Purple, and Magenta—only adjusting bands sufficiently represented (`>= 2%`) in both photos.
+7. **Per-Band HSL (8 Bands):** Measures median Hue, Saturation, and Luminance deltas across Red, Orange, Yellow, Green, Aqua, Blue, Purple, and Magenta, adjusting only bands sufficiently represented (`>= 2%`) in both photos.
 8. **Optional Effects:** Estimates `PostCropVignetteAmount` (corner-to-center luminance ratio with quadrant symmetry damping) and `GrainAmount` (Immerkaer 3×3 Laplacian MAD on flat non-clipped regions).
 9. **Post-Processing:** Applies strength scaling, SDK & safety clamping, skin-tone Orange/Red limits (`±15`), and group filtering before writing `result.json`.
 
@@ -192,7 +196,7 @@ flowchart LR
 
 ---
 
-### Option A: Windows — Build & Install from Source
+### Option A: Windows (Build & Install from Source)
 
 1. **Clone the repository:**
    ```powershell
@@ -270,7 +274,7 @@ engine\.venv\Scripts\python.exe -m lookmatch.cli analyze ^
 
 ### Step 1: Preparation
 - In Lightroom Classic's **Library** (Grid/Filmstrip) or **Develop** module, select **1 or more photos** you want to grade (RAW/DNG recommended).
-- If your photo is heavily under- or over-exposed, do a quick base exposure adjustment first—LookMatch uses your current Develop settings as its baseline (**Mode A**).
+- If your photo is heavily under- or over-exposed, do a quick base exposure adjustment first because LookMatch uses your current Develop settings as its baseline (**Mode A**).
 
 ### Step 2: Opening the Plugin
 - Launch LookMatch from either menu:
@@ -283,11 +287,11 @@ In the **Main** (*Utama*) tab:
   - *Catalog Reference (optional):* If **2 or more photos** are selected, check **"Use first selected photo as reference"** (*Pakai foto terpilih pertama sebagai referensi*) to transfer the first photo's look onto the remaining selected photos.
 - **Strength (*Kekuatan*, `0–100%`):** Controls how strongly the matched grade blends over your baseline (default: **80%**).
 - **Slider Groups (*Tiru Grup Slider*):** Choose which Develop panels LookMatch may adjust:
-  - **Tone & Contrast** (*Tone & Kontras*) — Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Tone Curve.
-  - **White Balance** — Temperature & Tint (or Incremental WB for JPEG/non-RAW).
-  - **Color Grading** — Shadows, Midtones, Highlights, Blending, Balance.
-  - **HSL & Saturation** (*HSL & Saturasi*) — 8-band HSL + Vibrance & Saturation.
-  - **Grain/Vignette** *(off by default)* — Post-Crop Vignette & Film Grain.
+  - **Tone & Contrast** (*Tone & Kontras*): Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Tone Curve.
+  - **White Balance**: Temperature & Tint (or Incremental WB for JPEG/non-RAW).
+  - **Color Grading**: Shadows, Midtones, Highlights, Blending, Balance.
+  - **HSL & Saturation** (*HSL & Saturasi*): 8-band HSL + Vibrance & Saturation.
+  - **Grain/Vignette** *(off by default)*: Post-Crop Vignette & Film Grain.
 - **Protect Skin Tones (*Lindungi warna kulit*):** Enabled by default (`Auto > 3%` skin area).
 - **Save as Preset (*Simpan juga sebagai Preset*):** Optionally check this and enter a preset name to save a clean `.xmp` Develop Preset in the **LookMatch** preset group.
 
@@ -384,6 +388,8 @@ LookMatch---Lightroom-Plugin/
 ├── .github/                       # Issue templates & Pull Request template
 ├── .luarc.json                    # LuaLS configuration (Lua 5.1 + SDK stubs)
 ├── PRD.md                         # Product Requirements Document & algorithm specification
+├── README.md                      # Main documentation (English)
+├── README.id.md                   # Documentation in Bahasa Indonesia
 ├── CHANGELOG.md                   # Version history
 ├── CONTRIBUTING.md                # Contributor guide
 ├── CODE_OF_CONDUCT.md             # Community code of conduct
@@ -414,7 +420,7 @@ Get-Content "$env:LOCALAPPDATA\Adobe\Lightroom\Logs\LrClassicLogs\LookMatch.log"
 ## Frequently Asked Questions (FAQ)
 
 **Does LookMatch upload my photos or require an internet connection?**
-No. Everything—image analysis, slider estimation, and preset export—runs 100% locally on your computer. Temporary preview files are stored in a unique per-session temp directory and deleted automatically when the session finishes or is canceled.
+No. Image analysis, slider estimation, and preset export all run 100% locally on your computer. Temporary preview files are stored in a unique per-session temp directory and deleted automatically when the session finishes or is canceled.
 
 **Does it work with Adobe Lightroom (Cloud / Desktop) or Lightroom Mobile?**
 No. Adobe only provides the Lua Develop Plugin SDK in **Adobe Lightroom Classic**. However, `.xmp` presets exported by LookMatch can be imported into Lightroom Cloud/Mobile through Adobe's standard preset sync.
@@ -432,19 +438,19 @@ No. LookMatch is an independent, community-driven open-source project built on t
 
 ## Roadmap
 
-- [x] **Phase 0 — Research & SDK Setup:** Verified Lightroom Classic SDK 12.0+ / 15.5 (PV 15.4) parameter names, slider read/write, and 768 px preview export.
-- [x] **Phase 1 — Python Engine Prototype:** Implemented 9-stage CIELAB computer-vision pipeline, CLI (`analyze`, `simulate`), and SWD evaluation harness.
-- [x] **Phase 2 — MVP Plugin (`v0.1`):** End-to-end Lua ↔ PyInstaller engine bridge, dialog UI, strength blending, single-step undo, and XMP metadata detection.
-- [x] **Phase 3 — Core Photographer Features (`v0.5` — Current):** Selective slider groups, automatic YCrCb skin protection (`> 3%`), Vignette/Grain estimation, cancelable batch processing with reference caching, catalog reference mode, and validated `.xmp` Develop Preset export.
-- [ ] **Phase 4 — Optimization (`v1.0`):** Differentiable simulator refinement, closed-loop Lightroom render correction, Presence (`Clarity2012`/`Texture`/`Dehaze`) & RGB channel curve support, leaner engine bundle size (`<= 80 MB`), and English UI localization.
-- [ ] **Phase 5 — Learned Models (`v2.0`):** Explore Deep Preset / ONNX CPU inference for complex stylistic looks while keeping offline execution.
-- [ ] **Phase 6 — Distribution:** Signed Windows & macOS builds, packaged `.lrplugin` releases, and automated CI release workflows.
+- [x] **Phase 0 (Research & SDK Setup):** Verified Lightroom Classic SDK 12.0+ / 15.5 (PV 15.4) parameter names, slider read/write, and 768 px preview export.
+- [x] **Phase 1 (Python Engine Prototype):** Implemented 9-stage CIELAB computer-vision pipeline, CLI (`analyze`, `simulate`), and SWD evaluation harness.
+- [x] **Phase 2 (MVP Plugin, `v0.1`):** End-to-end Lua to PyInstaller engine bridge, dialog UI, strength blending, single-step undo, and XMP metadata detection.
+- [x] **Phase 3 (Core Photographer Features, `v0.5`, Current):** Selective slider groups, automatic YCrCb skin protection (`> 3%`), Vignette/Grain estimation, cancelable batch processing with reference caching, catalog reference mode, and validated `.xmp` Develop Preset export.
+- [ ] **Phase 4 (Optimization, `v1.0`):** Differentiable simulator refinement, closed-loop Lightroom render correction, Presence (`Clarity2012`/`Texture`/`Dehaze`) & RGB channel curve support, leaner engine bundle size (`<= 80 MB`), and English UI localization.
+- [ ] **Phase 5 (Learned Models, `v2.0`):** Explore Deep Preset / ONNX CPU inference for complex stylistic looks while keeping offline execution.
+- [ ] **Phase 6 (Distribution):** Signed Windows & macOS builds, packaged `.lrplugin` releases, and automated CI release workflows.
 
 ---
 
 ## Contributing Guidelines
 
-Contributions from both developers and photographers are welcome—whether that's improving color-estimation math, adding macOS build support, localizing the Lua dialog, reporting edge cases, or submitting test pairs.
+Contributions from both developers and photographers are welcome, whether improving color-estimation math, adding macOS build support, localizing the Lua dialog, reporting edge cases, or submitting test pairs.
 
 Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) and our [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) before opening a Pull Request.
 
@@ -457,7 +463,7 @@ engine\.venv\Scripts\pytest.exe engine\tests -v
 
 ## License
 
-This project is licensed under the **MIT License** — see the [`LICENSE`](LICENSE) file for details.
+This project is licensed under the **MIT License**. See the [`LICENSE`](LICENSE) file for details.
 
 Third-party type stubs in `tools/lightroom-sdk-types/` retain their original license (see [`tools/lightroom-sdk-types/LICENSE`](tools/lightroom-sdk-types/LICENSE)).
 

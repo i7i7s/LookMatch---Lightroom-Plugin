@@ -42,6 +42,6 @@ body:
     id: alternatives
     attributes:
       label: Alternatives Considered
-      description: Optional — describe any workarounds or alternative approaches you've considered.
+      description: Optional. Describe any workarounds or alternative approaches you've considered.
     validations:
       required: false
