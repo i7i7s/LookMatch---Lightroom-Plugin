@@ -1,0 +1,47 @@
+name: Feature Request
+description: Suggest a new color-matching capability, Lightroom workflow enhancement, or CLI feature.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea that would make **LookMatch** better for photographers or developers? Share it below.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Workflow Need
+      description: Describe the problem you are trying to solve or the editing workflow you want to improve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should this feature work in Lightroom Classic or the Python CLI?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component Area
+      options:
+        - Lightroom Classic Plugin UI (Lua)
+        - Color Estimation Engine (Python)
+        - XMP Preset Export
+        - CLI & Evaluation Tools
+        - Platform Support (macOS / Packaging)
+        - Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Optional — describe any workarounds or alternative approaches you've considered.
+    validations:
+      required: false

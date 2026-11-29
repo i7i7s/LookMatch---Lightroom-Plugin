@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 180" width="760" height="180" role="img" aria-label="LookMatch Logo">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#070A12"/>
+    </linearGradient>
+    <linearGradient id="warmBlade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="55%" stop-color="#F97316"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+    <linearGradient id="coolBlade" x1="100%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="55%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="accentText" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="52%" stop-color="#F97316"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Emblem (140x140 centered vertically) -->
+  <g transform="translate(20, 20) scale(0.2734375)">
+    <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgGrad)" stroke="#334155" stroke-width="6"/>
+    <g fill="none" stroke="#E2E8F0" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+      <path d="M 104 164 L 104 124 Q 104 104 124 104 L 164 104"/>
+      <path d="M 348 104 L 388 104 Q 408 104 408 124 L 408 164"/>
+      <path d="M 408 348 L 408 388 Q 408 408 388 408 L 348 408"/>
+      <path d="M 164 408 L 124 408 Q 104 408 104 388 L 104 348"/>
+    </g>
+    <path d="M 256 128 A 128 128 0 0 1 366.85 320 L 292 276.8 A 42 42 0 0 0 256 214 Z" fill="url(#warmBlade)"/>
+    <path d="M 145.15 192 A 128 128 0 0 1 256 128 L 256 214 A 42 42 0 0 0 220 235.2 Z" fill="url(#warmBlade)" opacity="0.62"/>
+    <path d="M 256 384 A 128 128 0 0 1 145.15 192 L 220 235.2 A 42 42 0 0 0 256 298 Z" fill="url(#coolBlade)"/>
+    <path d="M 366.85 320 A 128 128 0 0 1 256 384 L 256 298 A 42 42 0 0 0 292 276.8 Z" fill="url(#coolBlade)" opacity="0.62"/>
+    <circle cx="256" cy="256" r="42" fill="#0B0F17"/>
+    <circle cx="256" cy="256" r="24" fill="none" stroke="#F8FAFC" stroke-width="5" opacity="0.92"/>
+    <circle cx="256" cy="256" r="8" fill="#F8FAFC"/>
+  </g>
+
+  <!-- Wordmark (Light-on-dark primary variant) -->
+  <text x="190" y="106" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', Roboto, Helvetica, Arial, sans-serif" font-size="82" font-weight="700" letter-spacing="-2.5" fill="#F8FAFC">Look<tspan fill="url(#accentText)">Match</tspan></text>
+  <text x="194" y="142" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="500" letter-spacing="3.2" fill="#94A3B8">OFFLINE COLOR GRADING ENGINE FOR LIGHTROOM CLASSIC</text>
+</svg>

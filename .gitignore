@@ -1,0 +1,49 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Test fixtures & evaluation outputs (large RAW & JPEG test images)
+tests/fixtures/**/*.jpg
+tests/fixtures/**/*.jpeg
+tests/fixtures/**/*.png
+tests/fixtures/**/*.webp
+tests/fixtures/**/*.dng
+tests/fixtures/**/*.nef
+tests/fixtures/**/*.cr2
+tests/fixtures/**/*.cr3
+tests/fixtures/**/*.arw
+tests/fixtures/**/*.raf
+tests/fixtures/**/*.orf
+tests/fixtures/**/*.rw2
+tests/fixtures/**/*.tif
+tests/fixtures/**/*.tiff
+tests/output/
+
+# Python & PyInstaller build outputs
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+engine/build/
+engine/dist/
+engine/dist_onedir/
+engine/dist_onefile/
+plugin/LookMatch.lrdevplugin/bin/
+*.spec
+
+# Temporary files & dumps
+temp/
+tmp/
+*.tmp
+*.log
+dump_*.json

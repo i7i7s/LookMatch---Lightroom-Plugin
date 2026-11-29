@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="LookMatch GitHub Social Preview">
+  <defs>
+    <linearGradient id="canvasBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B0F19"/>
+      <stop offset="55%" stop-color="#090D16"/>
+      <stop offset="100%" stop-color="#060910"/>
+    </linearGradient>
+    <radialGradient id="warmGlow" cx="22%" cy="24%" r="48%">
+      <stop offset="0%" stop-color="#F97316" stop-opacity="0.16"/>
+      <stop offset="60%" stop-color="#E11D48" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#090D16" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="coolGlow" cx="84%" cy="76%" r="52%">
+      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#0EA5E9" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#090D16" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="warmBlade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="55%" stop-color="#F97316"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+    <linearGradient id="coolBlade" x1="100%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="55%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="accentText" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="52%" stop-color="#F97316"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
+    </linearGradient>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#131B2E" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#0D1322" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="refPhoto" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="48%" stop-color="#EA580C"/>
+      <stop offset="100%" stop-color="#134E4A"/>
+    </linearGradient>
+    <linearGradient id="curveGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="50%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1E293B" stroke-width="1" opacity="0.32"/>
+    </pattern>
+  </defs>
+
+  <!-- Background & ambient studio lighting -->
+  <rect width="1280" height="640" fill="url(#canvasBg)"/>
+  <rect width="1280" height="640" fill="url(#grid)"/>
+  <rect width="1280" height="640" fill="url(#warmGlow)"/>
+  <rect width="1280" height="640" fill="url(#coolGlow)"/>
+
+  <!-- Subtle outer precision border -->
+  <rect x="28" y="28" width="1224" height="584" rx="24" fill="none" stroke="#1E293B" stroke-width="1.5"/>
+
+  <!-- LEFT COLUMN: Brand identity & value proposition -->
+  <g transform="translate(76, 86)">
+    <!-- Emblem -->
+    <g transform="translate(0, 0) scale(0.18)">
+      <rect x="24" y="24" width="464" height="464" rx="108" fill="#0F172A" stroke="#334155" stroke-width="8"/>
+      <g fill="none" stroke="#E2E8F0" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" opacity="0.9">
+        <path d="M 104 164 L 104 124 Q 104 104 124 104 L 164 104"/>
+        <path d="M 348 104 L 388 104 Q 408 104 408 124 L 408 164"/>
+        <path d="M 408 348 L 408 388 Q 408 408 388 408 L 348 408"/>
+        <path d="M 164 408 L 124 408 Q 104 408 104 388 L 104 348"/>
+      </g>
+      <path d="M 256 128 A 128 128 0 0 1 366.85 320 L 292 276.8 A 42 42 0 0 0 256 214 Z" fill="url(#warmBlade)"/>
+      <path d="M 145.15 192 A 128 128 0 0 1 256 128 L 256 214 A 42 42 0 0 0 220 235.2 Z" fill="url(#warmBlade)" opacity="0.62"/>
+      <path d="M 256 384 A 128 128 0 0 1 145.15 192 L 220 235.2 A 42 42 0 0 0 256 298 Z" fill="url(#coolBlade)"/>
+      <path d="M 366.85 320 A 128 128 0 0 1 256 384 L 256 298 A 42 42 0 0 0 292 276.8 Z" fill="url(#coolBlade)" opacity="0.62"/>
+      <circle cx="256" cy="256" r="42" fill="#0B0F17"/>
+      <circle cx="256" cy="256" r="24" fill="none" stroke="#F8FAFC" stroke-width="5"/>
+      <circle cx="256" cy="256" r="8" fill="#F8FAFC"/>
+    </g>
+
+    <!-- Badge -->
+    <g transform="translate(114, 18)">
+      <rect x="0" y="0" width="236" height="32" rx="16" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+      <circle cx="18" cy="16" r="4.5" fill="#2DD4BF"/>
+      <text x="32" y="21" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600" letter-spacing="1.2" fill="#E2E8F0">OPEN-SOURCE PLUGIN</text>
+    </g>
+
+    <!-- Title -->
+    <text x="0" y="178" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="78" font-weight="800" letter-spacing="-2.4" fill="#F8FAFC">Look<tspan fill="url(#accentText)">Match</tspan></text>
+
+    <!-- Tagline -->
+    <text x="2" y="232" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="26" font-weight="600" fill="#E2E8F0">Reference-Driven Color Grading</text>
+    <text x="2" y="266" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="26" font-weight="600" fill="#94A3B8">for Adobe Lightroom Classic</text>
+
+    <!-- Short description -->
+    <text x="2" y="320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" fill="#94A3B8">Turn any reference image into editable Lightroom</text>
+    <text x="2" y="348" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" fill="#94A3B8">Develop sliders, skin-safe grades, and XMP presets</text>
+    <text x="2" y="376" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" fill="#94A3B8">— 100% offline with one-click undo.</text>
+
+    <!-- Feature pills -->
+    <g transform="translate(0, 418)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="600">
+      <rect x="0" y="0" width="128" height="36" rx="10" fill="#131B2E" stroke="#334155" stroke-width="1"/>
+      <text x="64" y="23" text-anchor="middle" fill="#FBBF24">100% Offline</text>
+
+      <rect x="140" y="0" width="166" height="36" rx="10" fill="#131B2E" stroke="#334155" stroke-width="1"/>
+      <text x="223" y="23" text-anchor="middle" fill="#2DD4BF">Editable Sliders</text>
+
+      <rect x="318" y="0" width="154" height="36" rx="10" fill="#131B2E" stroke="#334155" stroke-width="1"/>
+      <text x="395" y="23" text-anchor="middle" fill="#E2E8F0">XMP Presets</text>
+    </g>
+  </g>
+
+  <!-- RIGHT COLUMN: Darkroom Color-Matching Studio Card -->
+  <g transform="translate(684, 78)">
+    <rect x="0" y="0" width="520" height="484" rx="20" fill="url(#cardBg)" stroke="#1E293B" stroke-width="1.5"/>
+
+    <!-- Window chrome header -->
+    <circle cx="26" cy="26" r="5.5" fill="#475569"/>
+    <circle cx="44" cy="26" r="5.5" fill="#475569"/>
+    <circle cx="62" cy="26" r="5.5" fill="#475569"/>
+    <text x="260" y="31" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600" letter-spacing="1" fill="#64748B">LOOKMATCH ANALYSIS ENGINE</text>
+    <line x1="0" y1="50" x2="520" y2="50" stroke="#1E293B" stroke-width="1"/>
+
+    <!-- Top visual row: Reference swatch + Tone Curve -->
+    <g transform="translate(26, 72)">
+      <!-- Reference Mood Swatch Card -->
+      <rect x="0" y="0" width="218" height="148" rx="12" fill="#0B1120" stroke="#1E293B" stroke-width="1"/>
+      <rect x="12" y="12" width="194" height="92" rx="8" fill="url(#refPhoto)"/>
+      <!-- Abstract sunlit horizon inside reference frame -->
+      <circle cx="152" cy="46" r="18" fill="#FEF3C7" opacity="0.88"/>
+      <path d="M 12 84 Q 72 60 128 76 T 206 68 L 206 104 L 12 104 Z" fill="#0F172A" opacity="0.45"/>
+      <text x="14" y="127" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#CBD5E1">REFERENCE LOOK</text>
+      <!-- Extracted palette dots -->
+      <circle cx="158" cy="123" r="6" fill="#FBBF24"/>
+      <circle cx="176" cy="123" r="6" fill="#F97316"/>
+      <circle cx="194" cy="123" r="6" fill="#14B8A6"/>
+
+      <!-- Tone Curve Card -->
+      <rect x="236" y="0" width="232" height="148" rx="12" fill="#0B1120" stroke="#1E293B" stroke-width="1"/>
+      <g stroke="#1E293B" stroke-width="1">
+        <line x1="256" y1="24" x2="448" y2="24"/>
+        <line x1="256" y1="56" x2="448" y2="56"/>
+        <line x1="256" y1="88" x2="448" y2="88"/>
+        <line x1="256" y1="120" x2="448" y2="120"/>
+        <line x1="304" y1="24" x2="304" y2="120"/>
+        <line x1="352" y1="24" x2="352" y2="120"/>
+        <line x1="400" y1="24" x2="400" y2="120"/>
+      </g>
+      <!-- Identity dashed line -->
+      <line x1="256" y1="120" x2="448" y2="24" stroke="#334155" stroke-width="1.2" stroke-dasharray="4 4"/>
+      <!-- Estimated S-curve with lifted blacks -->
+      <path d="M 256 108 C 296 102, 326 84, 352 68 C 380 50, 412 32, 448 28" fill="none" stroke="url(#curveGrad)" stroke-width="3.5" stroke-linecap="round"/>
+      <circle cx="256" cy="108" r="4.5" fill="#2DD4BF"/>
+      <circle cx="352" cy="68" r="4.5" fill="#F8FAFC"/>
+      <circle cx="448" cy="28" r="4.5" fill="#FBBF24"/>
+      <text x="256" y="138" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#64748B">CIELAB TONE CURVE &amp; ZONES</text>
+    </g>
+
+    <!-- Bottom section: Editable Lightroom Develop Sliders -->
+    <g transform="translate(26, 244)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+      <text x="0" y="14" font-size="12" font-weight="700" letter-spacing="1.2" fill="#64748B">ESTIMATED DEVELOP SLIDERS</text>
+
+      <!-- Slider 1: Temperature -->
+      <g transform="translate(0, 34)">
+        <text x="0" y="12" font-size="14" font-weight="500" fill="#CBD5E1">Temperature</text>
+        <text x="468" y="12" text-anchor="end" font-size="14" font-weight="600" fill="#FBBF24">+620 K</text>
+        <rect x="0" y="22" width="468" height="6" rx="3" fill="#1E293B"/>
+        <rect x="234" y="22" width="118" height="6" rx="3" fill="url(#warmBlade)"/>
+        <circle cx="352" cy="25" r="7.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="2"/>
+      </g>
+
+      <!-- Slider 2: Exposure / Contrast -->
+      <g transform="translate(0, 82)">
+        <text x="0" y="12" font-size="14" font-weight="500" fill="#CBD5E1">Contrast</text>
+        <text x="468" y="12" text-anchor="end" font-size="14" font-weight="600" fill="#E2E8F0">+18</text>
+        <rect x="0" y="22" width="468" height="6" rx="3" fill="#1E293B"/>
+        <rect x="234" y="22" width="76" height="6" rx="3" fill="#94A3B8"/>
+        <circle cx="310" cy="25" r="7.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="2"/>
+      </g>
+
+      <!-- Slider 3: Shadow Color Grading -->
+      <g transform="translate(0, 130)">
+        <text x="0" y="12" font-size="14" font-weight="500" fill="#CBD5E1">Shadows Tint (Color Grading)</text>
+        <text x="468" y="12" text-anchor="end" font-size="14" font-weight="600" fill="#2DD4BF">196° / 24</text>
+        <rect x="0" y="22" width="468" height="6" rx="3" fill="#1E293B"/>
+        <rect x="0" y="22" width="188" height="6" rx="3" fill="url(#coolBlade)"/>
+        <circle cx="188" cy="25" r="7.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="2"/>
+      </g>
+
+      <!-- Slider 4: Strength -->
+      <g transform="translate(0, 178)">
+        <text x="0" y="12" font-size="14" font-weight="500" fill="#CBD5E1">Strength (Skin-Safe Auto)</text>
+        <text x="468" y="12" text-anchor="end" font-size="14" font-weight="600" fill="#2DD4BF">80%</text>
+        <rect x="0" y="22" width="468" height="6" rx="3" fill="#1E293B"/>
+        <rect x="0" y="22" width="374" height="6" rx="3" fill="#2DD4BF"/>
+        <circle cx="374" cy="25" r="7.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="2"/>
+      </g>
+    </g>
+  </g>
+</svg>

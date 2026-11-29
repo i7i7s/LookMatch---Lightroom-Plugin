@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: User Guide (v0.5)
+    url: https://github.com/i7i7s/LookMatch---Lightroom-Plugin/blob/main/docs/user-guide.md
+    about: Step-by-step usage instructions and troubleshooting for Adobe Lightroom Classic.
+  - name: Developer Setup & Debugging Guide
+    url: https://github.com/i7i7s/LookMatch---Lightroom-Plugin/blob/main/docs/install-dev.md
+    about: Instructions for building lookmatch.exe, reloading the Lua plugin, and reading logs.

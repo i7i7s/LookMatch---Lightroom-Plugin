@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lookmatch"
+version = "0.5.0"
+description = "LookMatch computer vision engine for estimating Adobe Lightroom Classic develop sliders from reference images"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26,<3.0",
+    "pillow>=10.2,<12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0,<9.0",
+    "scipy>=1.12,<2.0",
+]
+build = [
+    "pyinstaller>=6.0,<7.0",
+]
+
+[project.scripts]
+lookmatch = "lookmatch.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["lookmatch*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
