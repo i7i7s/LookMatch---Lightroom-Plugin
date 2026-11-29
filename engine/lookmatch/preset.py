@@ -68,6 +68,7 @@ _OMITTED_PRESET_KEYS: frozenset[str] = frozenset(
         "EnableColorAdjustments",
         "EnableSplitToning",
         "EnableEffects",
+        "EnableCalibration",
     }
 )
 
@@ -192,8 +193,9 @@ def validate_preset_settings(settings: dict[str, Any]) -> tuple[dict[str, str], 
             attrs[canonical] = f"{num:+.{max(2, spec.precision)}f}" if canonical == "Exposure2012" else format(round(num, spec.precision), ".12g")
 
     # Keep companion XMP metadata coherent with present sliders
-    if "ToneCurvePV2012" in curves:
-        if curves["ToneCurvePV2012"] != ["0, 0", "255, 255"]:
+    curve_keys = ("ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue")
+    if any(ck in curves for ck in curve_keys):
+        if any(ck in curves and curves[ck] != ["0, 0", "255, 255"] for ck in curve_keys):
             attrs["ToneCurveName2012"] = "Custom"
         else:
             attrs.setdefault("ToneCurveName2012", "Linear")

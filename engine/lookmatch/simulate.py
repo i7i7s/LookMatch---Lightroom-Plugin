@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw
 
 from lookmatch import config
 from lookmatch.estimators.color_grading import compute_zone_weights
+from lookmatch.estimators.effects import _gaussian_blur_2d
 from lookmatch.estimators.hsl import compute_hsl_band_weights
 from lookmatch.estimators.tone import apply_contrast_scurve
 from lookmatch.io import (
@@ -161,8 +162,166 @@ def apply_tone_stage(rgb: np.ndarray, settings: dict[str, Any]) -> np.ndarray:
         blacks=float(settings.get("Blacks2012", 0.0)),
     )
 
-    if settings.get("EnableToneCurve", True) and "ToneCurvePV2012" in settings:
-        out = _apply_tone_curve_lut(out, settings["ToneCurvePV2012"])
+    if settings.get("EnableToneCurve", True):
+        if "ToneCurvePV2012" in settings:
+            out = _apply_tone_curve_lut(out, settings["ToneCurvePV2012"])
+        rgb_curve_keys = (
+            (0, "ToneCurvePV2012Red"),
+            (1, "ToneCurvePV2012Green"),
+            (2, "ToneCurvePV2012Blue"),
+        )
+        if any(ck in settings for _, ck in rgb_curve_keys):
+            out = out.copy()
+            for ch_idx, ck in rgb_curve_keys:
+                if ck in settings:
+                    out[..., ch_idx] = _apply_tone_curve_lut(out[..., ch_idx], settings[ck])
+
+    return np.clip(out, 0.0, 1.0).astype(np.float32)
+
+
+def apply_presence_stage(rgb: np.ndarray, settings: dict[str, Any]) -> np.ndarray:
+    """Stage 1b (v2+): Presence (`Dehaze`, `Clarity2012`, `Texture`) in pure NumPy."""
+    clarity = float(settings.get("Clarity2012", 0.0))
+    texture = float(settings.get("Texture", 0.0))
+    dehaze = float(settings.get("Dehaze", 0.0))
+    if abs(clarity) < 1e-4 and abs(texture) < 1e-4 and abs(dehaze) < 1e-4:
+        return rgb
+
+    out = np.clip(rgb.astype(np.float32, copy=True), 0.0, 1.0)
+    h, w = out.shape[:2]
+    long_edge = float(max(h, w))
+
+    # 1. Dehaze: atmospheric veil removal / subtle local contrast + chroma recovery
+    if abs(dehaze) > 1e-4:
+        d = dehaze / 100.0
+        luma = 0.2126 * out[..., 0] + 0.7152 * out[..., 1] + 0.0722 * out[..., 2]
+        if d > 0.0:
+            # Remove dark-channel atmospheric veil gently and deepen contrast
+            veil = float(np.percentile(np.min(out, axis=-1), 5.0))
+            t_strength = min(0.45, d * 0.42)
+            transmission = np.clip(1.0 - t_strength * (1.0 - luma * 0.65), 0.55, 1.0)
+            out = np.clip((out - veil * t_strength * 0.65) / transmission[..., None], 0.0, 1.0)
+            # Mild clarity/saturation boost associated with positive Dehaze
+            mean_rgb = luma[..., None]
+            out = np.clip(mean_rgb + (out - mean_rgb) * (1.0 + d * 0.14), 0.0, 1.0)
+        else:
+            # Negative Dehaze adds airy atmospheric haze lift
+            veil_add = (-d) * 0.14 * (1.0 - 0.5 * luma)
+            out = np.clip(out * (1.0 + d * 0.12) + veil_add[..., None], 0.0, 1.0)
+
+    # 2. Clarity2012: mid-frequency local contrast weighted strongly in midtones
+    if abs(clarity) > 1e-4:
+        luma = (0.2126 * out[..., 0] + 0.7152 * out[..., 1] + 0.0722 * out[..., 2]).astype(np.float32)
+        sigma_c = float(np.clip(long_edge * 0.015, 3.0, 10.0))
+        blurred = _gaussian_blur_2d(luma, sigma=sigma_c)
+        detail = luma - blurred
+        midtone_w = np.clip(4.0 * luma * (1.0 - luma), 0.15, 1.0)
+        # Positive boosts mid-frequency edge contrast; negative produces dreamy diffusion glow
+        gain = (clarity / 100.0) * 0.85
+        new_luma = np.clip(luma + detail * gain * midtone_w, 0.0, 1.0)
+        delta_l = (new_luma - luma)[..., None]
+        if clarity < 0.0:
+            # Negative clarity also adds subtle halation/bloom on bright areas
+            bloom_w = _smoothstep(0.55, 0.95, blurred)
+            bloom = (-clarity / 100.0) * 0.045 * bloom_w * (blurred - luma + 0.35)
+            delta_l = delta_l + np.clip(bloom, 0.0, 0.06)[..., None]
+        out = np.clip(out + delta_l, 0.0, 1.0)
+
+    # 3. Texture: fine-frequency micro-detail softening / crispening
+    if abs(texture) > 1e-4:
+        luma = (0.2126 * out[..., 0] + 0.7152 * out[..., 1] + 0.0722 * out[..., 2]).astype(np.float32)
+        fine_blur = _gaussian_blur_2d(luma, sigma=1.35)
+        fine_detail = luma - fine_blur
+        gain_t = (texture / 100.0) * 0.55
+        out = np.clip(out + (fine_detail * gain_t)[..., None], 0.0, 1.0)
+
+    return out.astype(np.float32)
+
+
+def apply_calibration_stage(rgb: np.ndarray, settings: dict[str, Any]) -> np.ndarray:
+    """Stage 5b (v2+): Camera Calibration primaries (`Red/Green/Blue Hue/Sat` + `ShadowTint`).
+
+    Uses a row-normalized linear-RGB primary mixing matrix so pure neutral grays
+    (R=G=B) remain strictly neutral while primary chromaticities shift smoothly
+    (matching Lightroom Classic Calibration behavior).
+    """
+    if not settings.get("EnableCalibration", True):
+        return rgb
+
+    sh_tint = float(settings.get("ShadowTint", 0.0))
+    r_h = float(settings.get("RedHue", 0.0))
+    r_s = float(settings.get("RedSaturation", 0.0))
+    g_h = float(settings.get("GreenHue", 0.0))
+    g_s = float(settings.get("GreenSaturation", 0.0))
+    b_h = float(settings.get("BlueHue", 0.0))
+    b_s = float(settings.get("BlueSaturation", 0.0))
+
+    if not any(abs(v) > 1e-4 for v in (sh_tint, r_h, r_s, g_h, g_s, b_h, b_s)):
+        return rgb
+
+    lin = srgb_to_linear(rgb)
+
+    # Build 3x3 primary matrix M applied as `lin @ M.T`
+    # Column 0 = output color for pure Red (1,0,0), Col 1 = pure Green, Col 2 = pure Blue.
+    # Each row sums to 1.0 so (1,1,1) maps to (1,1,1) (gray invariance).
+    m = np.eye(3, dtype=np.float32)
+
+    # Primary hue shifts (small cross-channel coupling)
+    # RedHue > 0 -> Red shifts toward Orange/Yellow (+G); < 0 -> Magenta (+B)
+    rh = (r_h / 100.0) * 0.20
+    if rh >= 0.0:
+        m[1, 0] += rh
+        m[0, 0] -= rh * 0.5
+        m[2, 0] -= rh * 0.5
+    else:
+        m[2, 0] += -rh
+        m[0, 0] += rh * 0.5
+        m[1, 0] += rh * 0.5
+
+    # GreenHue > 0 -> Green shifts toward Aqua/Cyan (+B); < 0 -> Yellow (+R)
+    gh = (g_h / 100.0) * 0.22
+    if gh >= 0.0:
+        m[2, 1] += gh
+        m[1, 1] -= gh * 0.5
+        m[0, 1] -= gh * 0.5
+    else:
+        m[0, 1] += -gh
+        m[1, 1] += gh * 0.5
+        m[2, 1] += gh * 0.5
+
+    # BlueHue < 0 -> Blue shifts toward Cyan/Teal (+G, classic Korean/cinematic look); > 0 -> Purple (+R)
+    bh = (b_h / 100.0) * 0.24
+    if bh < 0.0:
+        m[1, 2] += -bh
+        m[2, 2] += bh * 0.45
+        m[0, 2] += bh * 0.55
+    else:
+        m[0, 2] += bh
+        m[2, 2] -= bh * 0.45
+        m[1, 2] -= bh * 0.55
+
+    # Primary saturation adjustments: scale each primary's departure from neutral gray
+    for col_idx, sat_val in ((0, r_s), (1, g_s), (2, b_s)):
+        if abs(sat_val) > 1e-4:
+            k = (sat_val / 100.0) * 0.32
+            col = m[:, col_idx].copy()
+            mean_c = float(np.mean(col))
+            m[:, col_idx] = mean_c + (col - mean_c) * (1.0 + k)
+
+    # Enforce strict row-sum = 1.0 (white/gray balance preservation)
+    row_sums = np.sum(m, axis=1, keepdims=True)
+    m = m / np.where(np.abs(row_sums) > 1e-6, row_sums, 1.0)
+
+    cal_lin = np.clip(lin @ m.T, 0.0, 1.0)
+    out = linear_to_srgb(cal_lin)
+
+    # ShadowTint: Green (-100) to Magenta (+100) subtle shift in dark shadows
+    if abs(sh_tint) > 1e-4:
+        lab = rgb_to_lab(out)
+        w_sh = 1.0 - _smoothstep(6.0, 42.0, lab[..., 0])
+        taper = np.clip(lab[..., 0] / 4.0, 0.0, 1.0)
+        lab[..., 1] = np.clip(lab[..., 1] + (sh_tint / 100.0) * 14.0 * w_sh * taper, -128.0, 127.0)
+        out = lab_to_rgb(lab)
 
     return np.clip(out, 0.0, 1.0).astype(np.float32)
 
@@ -341,15 +500,24 @@ def apply_effects_stage(rgb: np.ndarray, settings: dict[str, Any]) -> np.ndarray
         nx = (xx - 0.5 * (w - 1)) / max(1.0, 0.5 * w)
         r = np.hypot(nx, ny)
         midpoint = float(settings.get("PostCropVignetteMidpoint", 50.0)) / 100.0
-        falloff = _smoothstep(midpoint * 0.6, 1.4, r)
+        feather = float(settings.get("PostCropVignetteFeather", 50.0)) / 100.0
+        inner_r = max(0.05, midpoint * 0.65 - feather * 0.15)
+        outer_r = max(inner_r + 0.15, 1.25 + feather * 0.30)
+        falloff = _smoothstep(inner_r, outer_r, r)
         factor = 1.0 + (vig / 100.0) * config.VIGNETTE_MAX_STRENGTH * falloff
         out = np.clip(out * np.maximum(0.0, factor)[..., None], 0.0, 1.0)
 
     if grain > 1e-4:
         rng = np.random.default_rng(config.GRAIN_SEED)
         std = (grain / 100.0) * config.GRAIN_MAX_STD
-        noise = rng.normal(0.0, std, size=(h, w, 1)).astype(np.float32)
-        out = np.clip(out + noise, 0.0, 1.0)
+        grain_size = float(settings.get("GrainSize", 25.0))
+        grain_freq = float(settings.get("GrainFrequency", 50.0))
+        noise = rng.normal(0.0, std, size=(h, w)).astype(np.float32)
+        # Larger GrainSize or lower GrainFrequency softens grain into slightly coarser film clumps
+        blur_sigma = max(0.0, (grain_size - 20.0) / 55.0 + (50.0 - grain_freq) / 140.0)
+        if blur_sigma > 0.25:
+            noise = _gaussian_blur_2d(noise, sigma=min(1.5, blur_sigma))
+        out = np.clip(out + noise[..., None], 0.0, 1.0)
 
     return out.astype(np.float32)
 
@@ -370,12 +538,46 @@ def simulate_settings(
     canon = {XMP_KEY_ALIASES.get(k, k): v for k, v in settings.items()}
 
     out = apply_tone_stage(out, canon)
+    out = apply_presence_stage(out, canon)
     out = apply_wb_stage(out, canon, baseline=baseline)
     out = apply_color_grading_stage(out, canon)
     out = apply_saturation_stage(out, canon)
     out = apply_hsl_stage(out, canon)
+    out = apply_calibration_stage(out, canon)
     out = apply_effects_stage(out, canon)
     return np.clip(out, 0.0, 1.0).astype(np.float32)
+
+
+def make_before_after_image(
+    before_rgb: np.ndarray,
+    after_rgb: np.ndarray,
+    labels: tuple[str, str] = ("Sebelum", "Sesudah (Simulasi)"),
+    panel_height: int = 240,
+) -> np.ndarray:
+    """Build a 2-panel side-by-side strip `before | after` (used for Idol Preset Preview US-09)."""
+    header_h = 30
+    gap = 8
+    panels: list[Image.Image] = []
+
+    for arr in (before_rgb, after_rgb):
+        u8 = arr if arr.dtype == np.uint8 else np.clip(np.round(arr * 255.0), 0, 255).astype(np.uint8)
+        im = Image.fromarray(u8)
+        scale = panel_height / float(max(1, im.height))
+        new_w = max(1, int(round(im.width * scale)))
+        panels.append(im.resize((new_w, panel_height), Image.Resampling.LANCZOS))
+
+    total_w = sum(p.width for p in panels) + gap * (len(panels) + 1)
+    total_h = panel_height + header_h + gap * 2
+    canvas = Image.new("RGB", (total_w, total_h), color=(24, 24, 28))
+    draw = ImageDraw.Draw(canvas)
+
+    x_cursor = gap
+    for panel, label in zip(panels, labels):
+        draw.text((x_cursor + 6, 7), label, fill=(235, 235, 240))
+        canvas.paste(panel, (x_cursor, header_h + gap))
+        x_cursor += panel.width + gap
+
+    return np.asarray(canvas, dtype=np.uint8)
 
 
 def make_comparison_image(

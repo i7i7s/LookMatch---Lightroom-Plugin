@@ -9,7 +9,8 @@ Setiap file di folder ini adalah prompt siap pakai untuk agent AI (Antigravity, 
 | [phase-2-mvp-plugin.md](phase-2-mvp-plugin.md) | MVP plugin | v0.1: plugin dan engine terhubung, satu klik langsung jadi | ✅ Uji di Lightroom |
 | [phase-3-p1-features.md](phase-3-p1-features.md) | Fitur P1 | v0.5: batch, preset, grup slider, lindungi kulit | ✅ Uji di Lightroom |
 | [phase-4-optimization.md](phase-4-optimization.md) | Optimasi | v1.0: simulator, closed-loop, laporan | ✅ Uji kualitas |
-| [phase-5-ai-model.md](phase-5-ai-model.md) | Model AI | v2.0: Deep Preset / model sendiri via ONNX | ✅ GPU / Colab, keputusan go/no-go |
+| [phase-5-ai-model.md](phase-5-ai-model.md) | Model AI *(jalur utama PRD)* | v2.0: Deep Preset / model sendiri via ONNX | ✅ GPU / Colab, keputusan go/no-go |
+| [phase-5b-idol-presets.md](phase-5b-idol-presets.md) | **Fase 5 Cadangan:** Idol Look Studio *(jika AI no-go)* | v1.5: 10 Preset Adaptif Korea × JKT48 (low-light, homma pastel, 2-shot), parameter `v2+`, & efek cepat | ✅ Uji visual foto idol di Lightroom |
 | [phase-6-distribution.md](phase-6-distribution.md) | Distribusi | Installer, build macOS, dokumentasi | ✅ Keputusan rilis |
 
 ## Cara pakai

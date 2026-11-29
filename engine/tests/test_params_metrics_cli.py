@@ -137,3 +137,14 @@ def test_cli_bad_input_returns_exit_code_2(tmp_path: Path) -> None:
         ]
     )
     assert rc == config.EXIT_BAD_INPUT
+
+
+def test_cli_version_command_writes_valid_json(tmp_path):
+    out_path = tmp_path / "version.json"
+    rc = cli_main(["version", "--out", str(out_path)])
+    assert rc == config.EXIT_OK
+    data = json.loads(out_path.read_text(encoding="utf-8"))
+    assert data["name"] == "LookMatch Engine"
+    assert data["version"] == "1.5.0"
+    assert data["schema_version"] == config.SCHEMA_VERSION
+    assert data["presets_count"] == 10

@@ -87,72 +87,30 @@ class RefineResult:
 
 
 def _unit_directions_3d(num_projections: int, seed: int) -> np.ndarray:
-    rng = np.random.default_rng(seed)
-    vecs = rng.normal(size=(num_projections, 3))
-    norms = np.linalg.norm(vecs, axis=1, keepdims=True)
-    norms = np.where(norms < 1e-8, 1.0, norms)
-    return (vecs / norms).astype(np.float64)
+    """Deterministic quasi-uniform Fibonacci hemisphere unit vectors `(K, 3)` in Lab space."""
+    # Hemisphere suffices because W1 along -d equals W1 along +d; Fibonacci spiral has
+    # much lower variance than random Gaussian draws at K=32.
+    idx = np.arange(num_projections, dtype=np.float64) + 0.5
+    z = idx / float(num_projections)  # [0, 1] upper hemisphere
+    r = np.sqrt(np.maximum(0.0, 1.0 - z * z))
+    golden_angle = math.pi * (3.0 - math.sqrt(5.0))
+    phi = golden_angle * idx + (seed % 17) * 0.13
+    dirs = np.stack((r * np.cos(phi), r * np.sin(phi), z), axis=-1)
+    norms = np.linalg.norm(dirs, axis=1, keepdims=True)
+    return (dirs / np.maximum(norms, 1e-8)).astype(np.float64)
 
 
-def _stratified_sample_indices(
-    lab: np.ndarray,
+def _uniform_sample_indices(
     mask: np.ndarray,
     n_samples: int,
     seed: int,
 ) -> np.ndarray:
-    """Deterministically sample up to `n_samples` flat pixel indices stratified by L* zone."""
+    """Deterministically sample up to `n_samples` unbiased flat pixel indices from `mask`."""
     valid_idx = np.flatnonzero(mask.ravel())
     if valid_idx.size <= n_samples:
         return valid_idx
-
-    l_flat = lab[..., 0].ravel()[valid_idx]
-    z_masks = [
-        l_flat < config.SHADOW_L_MAX,
-        (l_flat >= config.MIDTONE_L_MIN) & (l_flat <= config.MIDTONE_L_MAX),
-        l_flat > config.HIGHLIGHT_L_MIN,
-    ]
-    counts = [int(m.sum()) for m in z_masks]
-    total = sum(counts)
-    if total == 0:
-        rng = np.random.default_rng(seed)
-        return np.sort(rng.choice(valid_idx, size=n_samples, replace=False))
-
-    # Proportional allocation with minimum floor of 96 for any populated zone
-    alloc = [0, 0, 0]
-    for z in range(3):
-        if counts[z] > 0:
-            prop = int(round(n_samples * (counts[z] / float(total))))
-            alloc[z] = min(counts[z], max(96, prop))
-
-    # Rebalance to hit n_samples cleanly
-    while sum(alloc) > n_samples:
-        largest = int(np.argmax(alloc))
-        if alloc[largest] > 1:
-            alloc[largest] -= 1
-        else:
-            break
-    while sum(alloc) < n_samples:
-        added = False
-        for z in np.argsort(counts)[::-1]:
-            if alloc[z] < counts[z]:
-                alloc[z] += 1
-                added = True
-                if sum(alloc) >= n_samples:
-                    break
-        if not added:
-            break
-
     rng = np.random.default_rng(seed)
-    chosen: list[np.ndarray] = []
-    for z in range(3):
-        if alloc[z] <= 0:
-            continue
-        z_idx = valid_idx[z_masks[z]]
-        if z_idx.size <= alloc[z]:
-            chosen.append(z_idx)
-        else:
-            chosen.append(rng.choice(z_idx, size=alloc[z], replace=False))
-    return np.sort(np.concatenate(chosen))
+    return np.sort(rng.choice(valid_idx, size=n_samples, replace=False))
 
 
 def _prepare_clouds(
@@ -163,7 +121,7 @@ def _prepare_clouds(
     n_samples: int,
     seed: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return `(tgt_rgb_pts, ref_lab_pts, ref_zone_weights)` for optimization."""
+    """Return unbiased `(tgt_rgb_pts, ref_lab_pts, ref_zone_weights)` for optimization."""
     ref_mask = ref_img.valid_mask
     tgt_mask = tgt_img.valid_mask
     if ref_skin_mask is not None:
@@ -193,8 +151,8 @@ def _prepare_clouds(
     z_sum = float(z_counts.sum())
     ref_zone_weights = z_counts / z_sum if z_sum > 0 else np.array([1.0 / 3.0] * 3, dtype=np.float64)
 
-    tgt_idx = _stratified_sample_indices(tgt_img.lab, tgt_mask, n_samples, seed=seed)
-    ref_idx = _stratified_sample_indices(ref_img.lab, ref_mask, n_samples, seed=seed + 13)
+    tgt_idx = _uniform_sample_indices(tgt_mask, n_samples, seed=seed)
+    ref_idx = _uniform_sample_indices(ref_mask, n_samples, seed=seed + 13)
 
     tgt_rgb_pts = tgt_img.rgb.reshape(-1, 3)[tgt_idx].astype(np.float64)
     ref_lab_pts = ref_img.lab.reshape(-1, 3)[ref_idx].astype(np.float64)
@@ -207,14 +165,18 @@ def _swd_cloud_loss_and_grad(
     dirs: np.ndarray,
     eps: float = config.OPT_CHARBONNIER_EPS,
 ) -> tuple[float, np.ndarray]:
-    """Vectorized smooth Charbonnier 3D Sliced Wasserstein-1 loss and exact gradient w.r.t. cand_lab."""
-    m, k_proj = cand_proj.shape
-    r = ref_proj_sorted.shape[0]
+    """Vectorized smooth Charbonnier 3D Sliced Wasserstein-1 loss and exact gradient w.r.t. cand_lab.
+
+    Expects row-major contiguous `(K, M)` projected clouds so `argsort(axis=1)` stays in L1 cache.
+    """
+    k_proj, m = cand_proj.shape
+    r = ref_proj_sorted.shape[1]
     if m < 8 or r < 8:
         return 0.0, np.zeros((m, 3), dtype=np.float64)
 
-    order = np.argsort(cand_proj, axis=0)
-    u = np.take_along_axis(cand_proj, order, axis=0)
+    order = np.argsort(cand_proj, axis=1)
+    rows = np.arange(k_proj)[:, None]
+    u = cand_proj[rows, order]
 
     if m == r:
         v = ref_proj_sorted
@@ -222,8 +184,8 @@ def _swd_cloud_loss_and_grad(
         pos = ((np.arange(m, dtype=np.float64) + 0.5) / float(m)) * float(r - 1)
         lo = np.floor(pos).astype(np.int32)
         hi = np.minimum(lo + 1, r - 1)
-        frac = (pos - lo)[:, None]
-        v = ref_proj_sorted[lo] * (1.0 - frac) + ref_proj_sorted[hi] * frac
+        frac = (pos - lo)[None, :]
+        v = ref_proj_sorted[:, lo] * (1.0 - frac) + ref_proj_sorted[:, hi] * frac
 
     diff = u - v
     denom = np.sqrt(diff * diff + eps * eps)
@@ -231,8 +193,8 @@ def _swd_cloud_loss_and_grad(
 
     g_sorted = (diff / denom) / float(m * k_proj)
     g_proj = np.empty_like(cand_proj)
-    np.put_along_axis(g_proj, order, g_sorted, axis=0)
-    g_lab = g_proj @ dirs
+    g_proj[rows, order] = g_sorted
+    g_lab = g_proj.T @ dirs
     return loss, g_lab
 
 
@@ -251,8 +213,9 @@ class _ZoneSWDObjective:
         self.ref_zone_weights = ref_zone_weights
         self.global_weight = float(global_weight)
 
-        ref_proj_all = ref_lab_pts @ self.dirs.T
-        self.ref_global_sorted = np.sort(ref_proj_all, axis=0)
+        # Store projections in row-contiguous (K, N) layout for fast axis=1 sorting
+        ref_proj_all = np.ascontiguousarray(self.dirs @ ref_lab_pts.T)
+        self.ref_global_sorted = np.sort(ref_proj_all, axis=1)
 
         ref_l = ref_lab_pts[:, 0]
         zone_masks = (
@@ -263,13 +226,13 @@ class _ZoneSWDObjective:
         self.ref_zone_sorted: list[np.ndarray | None] = []
         for zm in zone_masks:
             if int(zm.sum()) >= 8:
-                self.ref_zone_sorted.append(np.sort(ref_proj_all[zm], axis=0))
+                self.ref_zone_sorted.append(np.sort(np.ascontiguousarray(ref_proj_all[:, zm]), axis=1))
             else:
                 self.ref_zone_sorted.append(None)
 
     def evaluate(self, cand_lab: np.ndarray) -> tuple[float, np.ndarray, float, float]:
         """Return `(combined_swd, g_lab, zone_swd, global_swd)`."""
-        cand_proj_all = cand_lab @ self.dirs.T
+        cand_proj_all = np.ascontiguousarray(self.dirs @ cand_lab.T)
         cand_l = cand_lab[:, 0]
         g_lab = np.zeros_like(cand_lab, dtype=np.float64)
 
@@ -291,7 +254,7 @@ class _ZoneSWDObjective:
             wz = float(self.ref_zone_weights[z])
             if wz <= 0.0:
                 continue
-            zl, zg = _swd_cloud_loss_and_grad(cand_proj_all[cm], ref_zs, self.dirs)
+            zl, zg = _swd_cloud_loss_and_grad(np.ascontiguousarray(cand_proj_all[:, cm]), ref_zs, self.dirs)
             active_entries.append((wz, zl, cm, zg))
             active_w_sum += wz
 
@@ -409,18 +372,20 @@ def _project_theta_full(
     options: config.AnalysisOptions,
     skin_protect_active: bool,
     allow_black_lift: bool,
+    exposure_cap_hi: float = 2.0,
 ) -> np.ndarray:
-    """Project parameter vector onto all verified safe clamp ranges (PARAM_SPECS + FR-11)."""
+    """Project parameter vector onto all verified safe clamp ranges + anti-washout guards."""
     t = theta.copy()
     t[~active_mask] = theta_frozen[~active_mask]
 
     if options.group_enabled("tone"):
-        t[IDX_EXPOSURE] = float(np.clip(t[IDX_EXPOSURE], -2.0, 2.0))
-        t[IDX_CONTRAST] = float(np.clip(t[IDX_CONTRAST], -60.0, 60.0))
-        t[IDX_HIGHLIGHTS] = float(np.clip(t[IDX_HIGHLIGHTS], -60.0, 60.0))
-        t[IDX_SHADOWS] = float(np.clip(t[IDX_SHADOWS], -60.0, 60.0))
-        t[IDX_WHITES] = float(np.clip(t[IDX_WHITES], -60.0, 60.0))
-        t[IDX_BLACKS] = float(np.clip(t[IDX_BLACKS], -60.0, 60.0))
+        t[IDX_EXPOSURE] = float(np.clip(t[IDX_EXPOSURE], -2.0, min(2.0, exposure_cap_hi)))
+        # Prevent flat milky washout from extreme negative contrast or stacked shadow/black lifts
+        t[IDX_CONTRAST] = float(np.clip(t[IDX_CONTRAST], -26.0, 55.0))
+        t[IDX_HIGHLIGHTS] = float(np.clip(t[IDX_HIGHLIGHTS], -45.0, 45.0))
+        t[IDX_SHADOWS] = float(np.clip(t[IDX_SHADOWS], -45.0, 42.0))
+        t[IDX_WHITES] = float(np.clip(t[IDX_WHITES], -25.0, 25.0))
+        t[IDX_BLACKS] = float(np.clip(t[IDX_BLACKS], -25.0, 20.0))
         t[SLICE_CURVE] = _project_monotonic_curve(
             t[SLICE_CURVE],
             max_black_lift_01=config.TONE_CURVE_MAX_BLACK_LIFT / 255.0,
@@ -430,37 +395,51 @@ def _project_theta_full(
 
     if options.group_enabled("wb"):
         da_min, da_max, db_min, db_max = _wb_safe_lab_bounds(baseline, is_raw=options.is_raw)
-        t[IDX_WB_DA] = float(np.clip(t[IDX_WB_DA], da_min, da_max))
+        # Keep Tint delta within WB_MAX_TINT_DELTA_EST (prevents neon magenta/green shadow cast)
+        tint_lab_cap = config.WB_MAX_TINT_DELTA_EST / (
+            config.WB_TINT_PER_LAB_A if options.is_raw else config.WB_INC_TINT_PER_LAB_A
+        )
+        t[IDX_WB_DA] = float(np.clip(t[IDX_WB_DA], max(da_min, -tint_lab_cap), min(da_max, tint_lab_cap)))
         t[IDX_WB_DB] = float(np.clip(t[IDX_WB_DB], db_min, db_max))
 
     if options.group_enabled("color_grading"):
-        max_cg_mag = 0.40 * config.CG_LAB_CHROMA_AT_FULL_SAT
-        max_mid_mag = (0.18 if options.group_enabled("wb") else 0.40) * config.CG_LAB_CHROMA_AT_FULL_SAT
+        max_sh_mag = 0.34 * config.CG_LAB_CHROMA_AT_FULL_SAT
+        max_hi_mag = 0.32 * config.CG_LAB_CHROMA_AT_FULL_SAT
+        max_mid_mag = (0.14 if options.group_enabled("wb") else 0.32) * config.CG_LAB_CHROMA_AT_FULL_SAT
         for idx_a, idx_b, cap in (
-            (IDX_CG_SH_A, IDX_CG_SH_B, max_cg_mag),
+            (IDX_CG_SH_A, IDX_CG_SH_B, max_sh_mag),
             (IDX_CG_MID_A, IDX_CG_MID_B, max_mid_mag),
-            (IDX_CG_HI_A, IDX_CG_HI_B, max_cg_mag),
+            (IDX_CG_HI_A, IDX_CG_HI_B, max_hi_mag),
         ):
             mag = math.hypot(float(t[idx_a]), float(t[idx_b]))
             if mag > cap and mag > 1e-12:
                 scale = cap / mag
                 t[idx_a] *= scale
                 t[idx_b] *= scale
-        t[IDX_CG_SH_LUM] = float(np.clip(t[IDX_CG_SH_LUM], -30.0, 30.0))
-        t[IDX_CG_MID_LUM] = float(np.clip(t[IDX_CG_MID_LUM], -30.0, 30.0))
-        t[IDX_CG_HI_LUM] = float(np.clip(t[IDX_CG_HI_LUM], -30.0, 30.0))
+        # Keep ColorGrade*Lum mild so it does not stack on top of Shadows/ToneCurve into gray fog
+        t[IDX_CG_SH_LUM] = float(np.clip(t[IDX_CG_SH_LUM], -15.0, 15.0))
+        t[IDX_CG_MID_LUM] = float(np.clip(t[IDX_CG_MID_LUM], -15.0, 15.0))
+        t[IDX_CG_HI_LUM] = float(np.clip(t[IDX_CG_HI_LUM], -15.0, 15.0))
 
     if options.group_enabled("saturation"):
-        t[IDX_VIBRANCE] = float(np.clip(t[IDX_VIBRANCE], -50.0, 50.0))
-        t[IDX_SATURATION] = float(np.clip(t[IDX_SATURATION], -50.0, 50.0))
+        t[IDX_VIBRANCE] = float(np.clip(t[IDX_VIBRANCE], -45.0, 45.0))
+        t[IDX_SATURATION] = float(np.clip(t[IDX_SATURATION], -45.0, 40.0))
 
     if options.group_enabled("hsl"):
         for i, band in enumerate(config.HSL_BAND_NAMES):
-            lim = 15.0 if (skin_protect_active and band in ("Red", "Orange")) else 60.0
             for sl in (SLICE_HSL_HUE, SLICE_HSL_SAT, SLICE_HSL_LUM):
                 idx = sl.start + i
                 if active_mask[idx]:
-                    t[idx] = float(np.clip(t[idx], -lim, lim))
+                    if skin_protect_active and band in ("Red", "Orange"):
+                        if options.idol_skin_guard and band == "Orange" and sl == SLICE_HSL_SAT:
+                            lo, hi = config.IDOL_SKIN_ORANGE_SAT_MIN, config.IDOL_SKIN_ORANGE_SAT_MAX
+                        elif options.idol_skin_guard and band == "Orange" and sl == SLICE_HSL_LUM:
+                            lo, hi = config.IDOL_SKIN_ORANGE_LUM_MIN, config.IDOL_SKIN_ORANGE_LUM_MAX
+                        else:
+                            lo, hi = -15.0, 15.0
+                    else:
+                        lo, hi = -60.0, 60.0
+                    t[idx] = float(np.clip(t[idx], lo, hi))
                 else:
                     t[idx] = 0.0
 
@@ -519,6 +498,20 @@ def _project_delta_theta(
     return t
 
 
+def _param_reg_weights() -> np.ndarray:
+    """Per-parameter regularization multipliers (stronger on chromatic & secondary lum knobs)."""
+    w = np.ones(PARAM_COUNT, dtype=np.float64)
+    w[IDX_WHITES] = 2.0
+    w[IDX_BLACKS] = 2.5
+    w[IDX_WB_DA] = config.OPT_COLOR_REG_MULT
+    w[IDX_WB_DB] = config.OPT_COLOR_REG_MULT * 0.75
+    w[IDX_CG_SH_A : IDX_CG_HI_B + 1] = config.OPT_COLOR_REG_MULT
+    w[IDX_CG_MID_A : IDX_CG_MID_B + 1] = config.OPT_COLOR_REG_MULT * 1.5
+    w[IDX_CG_SH_LUM : IDX_CG_HI_LUM + 1] = 3.0
+    w[SLICE_HSL_HUE.start : SLICE_HSL_LUM.stop] = config.OPT_COLOR_REG_MULT * 0.85
+    return w
+
+
 def _reg_loss_and_grad(
     theta: np.ndarray,
     scales: np.ndarray,
@@ -526,12 +519,15 @@ def _reg_loss_and_grad(
     reg_lambda: float,
     curve_smooth_lambda: float,
 ) -> tuple[float, np.ndarray]:
-    """L2 regularization toward neutral zero + smooth 2nd-difference penalty on tone curve."""
+    """Mean-normalized L2 regularization toward neutral zero + gentle curve smoothness."""
     t_zero = neutral_theta()
+    rw = _param_reg_weights()
+    n_active = max(1.0, float(np.sum(active_mask)))
     diff = (theta - t_zero) / scales
     diff_active = np.where(active_mask, diff, 0.0)
-    loss = reg_lambda * float(np.sum(diff_active * diff_active))
-    grad = np.where(active_mask, 2.0 * reg_lambda * diff / scales, 0.0)
+    coeff = reg_lambda / n_active
+    loss = coeff * float(np.sum(rw * diff_active * diff_active))
+    grad = np.where(active_mask, 2.0 * coeff * rw * diff / scales, 0.0)
 
     if curve_smooth_lambda > 0.0 and np.any(active_mask[SLICE_CURVE]):
         ys = theta[SLICE_CURVE]
@@ -549,6 +545,77 @@ def _reg_loss_and_grad(
     return loss, grad
 
 
+def _skin_guard_loss_and_grad(
+    skin_lab: np.ndarray,
+    orig_skin_ab_mean: np.ndarray,
+    weight: float,
+) -> tuple[float, np.ndarray]:
+    """Relative skin-hue cone guard (FR-11): strictly zero loss at original skin hue,
+    allows natural brightening/desaturation, and forbids hue rotation into green/cyan or magenta."""
+    n = skin_lab.shape[0]
+    g_lab = np.zeros_like(skin_lab, dtype=np.float64)
+    if n < 8 or weight <= 0.0:
+        return 0.0, g_lab
+
+    a_mean = float(np.mean(skin_lab[:, 1]))
+    b_mean = float(np.mean(skin_lab[:, 2]))
+    orig_a, orig_b = float(orig_skin_ab_mean[0]), float(orig_skin_ab_mean[1])
+    orig_r = math.hypot(orig_a, orig_b)
+    if orig_r < 2.0:
+        return 0.0, g_lab
+
+    loss = 0.0
+    g_a = 0.0
+    g_b = 0.0
+
+    # 1. Floor on a* & b* strictly <= original skin values (zero penalty at original skin)
+    a_min = min(orig_a * 0.60, 5.0)
+    b_min = min(orig_b * 0.55, 5.0)
+    if a_mean < a_min:
+        d = a_mean - a_min
+        loss += weight * d * d
+        g_a += 2.0 * weight * d
+    if b_mean < b_min:
+        d = b_mean - b_min
+        loss += weight * d * d
+        g_b += 2.0 * weight * d
+
+    # 2. Signed angular drift relative to original skin hue vector (orig_a, orig_b)
+    #    sin(delta_theta) = (orig_a * b_mean - orig_b * a_mean) / (orig_r * cur_r)
+    #    Positive delta_theta => rotation toward green/yellow (+b*, -a*)
+    #    Negative delta_theta => rotation toward magenta/purple (+a*, -b*)
+    cur_r2 = a_mean * a_mean + b_mean * b_mean + 1e-6
+    cur_r = math.sqrt(cur_r2)
+    cross = orig_a * b_mean - orig_b * a_mean
+    sin_d = cross / (orig_r * cur_r)
+
+    max_green_sin = math.sin(math.radians(9.0))     # Strict against green/cyan skin shift
+    max_magenta_sin = math.sin(math.radians(14.0))  # Allow mild rosy/warm tint
+
+    # Scale angular error to Lab units (~cur_r * sin_d)
+    d_ang_grad_scale = 0.0
+    if sin_d > max_green_sin:
+        err = (sin_d - max_green_sin) * orig_r
+        loss += weight * err * err
+        d_ang_grad_scale = 2.0 * weight * err * orig_r
+    elif sin_d < -max_magenta_sin:
+        err = (sin_d + max_magenta_sin) * orig_r
+        loss += weight * err * err
+        d_ang_grad_scale = 2.0 * weight * err * orig_r
+
+    if d_ang_grad_scale != 0.0:
+        inv_denom = 1.0 / (orig_r * cur_r)
+        dsin_da = (-orig_b * cur_r - cross * (a_mean / cur_r)) / (orig_r * cur_r2)
+        dsin_db = (orig_a * cur_r - cross * (b_mean / cur_r)) / (orig_r * cur_r2)
+        _ = inv_denom
+        g_a += d_ang_grad_scale * dsin_da
+        g_b += d_ang_grad_scale * dsin_db
+
+    g_lab[:, 1] = g_a / float(n)
+    g_lab[:, 2] = g_b / float(n)
+    return loss, g_lab
+
+
 def _run_adam_optimization(
     tgt_rgb_pts: np.ndarray,
     objective: _ZoneSWDObjective,
@@ -563,18 +630,45 @@ def _run_adam_optimization(
     time_budget_s: float,
     lr: float,
     patience: int,
+    skin_rgb_pts: np.ndarray | None = None,
+    orig_skin_ab_mean: np.ndarray | None = None,
+    skin_guard_weight: float = 0.0,
 ) -> tuple[np.ndarray, float, float, int, float]:
     """Run deterministic projected Adam optimization in normalized slider space."""
     t0 = time.perf_counter()
     scales = param_scales()
     theta = project_fn(theta_init)
 
-    # Evaluate initial state (iteration 0 = v1 baseline)
-    cand_lab0, _ = diff_simulate_forward(tgt_rgb_pts, theta, blending=blending, balance=balance)
-    swd0, _, _, _ = objective.evaluate(cand_lab0)
-    reg0, _ = _reg_loss_and_grad(theta, scales, active_mask, reg_lambda, curve_smooth_lambda)
-    init_loss = swd0 + reg0
+    n_main = tgt_rgb_pts.shape[0]
+    has_skin_guard = (
+        skin_rgb_pts is not None
+        and orig_skin_ab_mean is not None
+        and skin_rgb_pts.shape[0] >= 8
+        and skin_guard_weight > 0.0
+    )
+    all_rgb = np.vstack((tgt_rgb_pts, skin_rgb_pts)) if has_skin_guard else tgt_rgb_pts
+    hsl_inactive = (not np.any(active_mask[SLICE_HSL_HUE.start : SLICE_HSL_LUM.stop])) and (
+        not np.any(np.abs(theta[SLICE_HSL_HUE.start : SLICE_HSL_LUM.stop]) > 1e-6)
+    )
 
+    def eval_loss_and_grad(t_vec: np.ndarray, need_grad: bool) -> tuple[float, np.ndarray | None]:
+        lab_all, cache = diff_simulate_forward(
+            all_rgb, t_vec, blending=blending, balance=balance, skip_hsl=hsl_inactive
+        )
+        swd_loss, g_lab_main, _, _ = objective.evaluate(lab_all[:n_main])
+        reg_loss, g_reg = _reg_loss_and_grad(t_vec, scales, active_mask, reg_lambda, curve_smooth_lambda)
+        skin_loss = 0.0
+        g_lab_skin = None
+        if has_skin_guard and orig_skin_ab_mean is not None:
+            skin_loss, g_lab_skin = _skin_guard_loss_and_grad(lab_all[n_main:], orig_skin_ab_mean, skin_guard_weight)
+        total = swd_loss + reg_loss + skin_loss
+        if not need_grad:
+            return total, None
+        g_lab_all = np.vstack((g_lab_main, g_lab_skin)) if (has_skin_guard and g_lab_skin is not None) else g_lab_main
+        g_sim, _ = diff_simulate_backward(g_lab_all, cache)
+        return total, g_sim + g_reg
+
+    init_loss, _ = eval_loss_and_grad(theta, need_grad=False)
     best_loss = init_loss
     best_theta = theta.copy()
 
@@ -591,10 +685,8 @@ def _run_adam_optimization(
         if step > 1 and (time.perf_counter() - t0) >= time_budget_s:
             break
 
-        cand_lab, cache = diff_simulate_forward(tgt_rgb_pts, theta, blending=blending, balance=balance)
-        swd_loss, g_lab, _, _ = objective.evaluate(cand_lab)
-        reg_loss, g_reg = _reg_loss_and_grad(theta, scales, active_mask, reg_lambda, curve_smooth_lambda)
-        total_loss = swd_loss + reg_loss
+        total_loss, g_total = eval_loss_and_grad(theta, need_grad=True)
+        assert g_total is not None
 
         if total_loss < best_loss - 1e-5:
             best_loss = total_loss
@@ -607,13 +699,10 @@ def _run_adam_optimization(
             iters_done = step
             break
 
-        g_sim, _ = diff_simulate_backward(g_lab, cache)
-        g_total = g_sim + g_reg
         g_total[~active_mask] = 0.0
 
-        # Scale gradient into normalized coordinates z = theta / scales: dL/dz = dL/dtheta * scales
+        # Scale gradient into normalized coordinates z = theta / scales
         g_z = g_total * scales
-        # Clip extreme gradient spikes for smooth convergence
         g_norm = float(np.linalg.norm(g_z))
         if g_norm > 25.0:
             g_z *= 25.0 / g_norm
@@ -623,18 +712,17 @@ def _run_adam_optimization(
         m_hat = m / (1.0 - beta1 ** step)
         v_hat = v / (1.0 - beta2 ** step)
 
-        # Cosine LR decay over max_iters
-        lr_t = lr * (0.25 + 0.75 * 0.5 * (1.0 + math.cos(math.pi * (step - 1) / max(1, max_iters))))
+        # 3-step warmup + cosine LR decay prevents step-1 overshoot near an already-good optimum
+        warmup = min(1.0, step / 3.0)
+        decay = 0.20 + 0.80 * 0.5 * (1.0 + math.cos(math.pi * (step - 1) / max(1, max_iters)))
+        lr_t = lr * warmup * decay
         dz = lr_t * m_hat / (np.sqrt(v_hat) + eps_adam)
         theta = project_fn(theta - dz * scales)
         iters_done = step
 
-    # Check final iterate too
-    cand_lab_end, _ = diff_simulate_forward(tgt_rgb_pts, theta, blending=blending, balance=balance)
-    swd_end, _, _, _ = objective.evaluate(cand_lab_end)
-    reg_end, _ = _reg_loss_and_grad(theta, scales, active_mask, reg_lambda, curve_smooth_lambda)
-    if swd_end + reg_end < best_loss:
-        best_loss = swd_end + reg_end
+    end_loss, _ = eval_loss_and_grad(theta, need_grad=False)
+    if end_loss < best_loss:
+        best_loss = end_loss
         best_theta = theta.copy()
 
     elapsed_s = time.perf_counter() - t0
@@ -700,6 +788,26 @@ def optimize_from_v1(
     if v1_raw_settings.get("ToneCurvePV2012", [0, 0, 255, 255])[1] > 0:
         allow_black_lift = True
 
+    # Highlight-safe exposure cap: prevent blowing out backlit backgrounds on dark-interior photos
+    v1_ev = float(v1_raw_settings.get("Exposure2012", 0.0))
+    tgt_l_valid = target_img.lab[..., 0][target_img.valid_mask]
+    if tgt_l_valid.size > 0 and float(np.percentile(tgt_l_valid, 90.0)) >= 75.0:
+        exposure_cap_hi = min(1.35, max(0.85, v1_ev + 0.45))
+    else:
+        exposure_cap_hi = 2.0
+
+    # Sample skin pixels for natural skin hue/chroma guard when skin protection is active
+    skin_rgb_pts: np.ndarray | None = None
+    orig_skin_ab_mean: np.ndarray | None = None
+    if skin_protect_active and target_skin_mask is not None:
+        skin_idx = np.flatnonzero((target_img.valid_mask & target_skin_mask).ravel())
+        if skin_idx.size >= 16:
+            rng_skin = np.random.default_rng(config.OPT_SEED + 101)
+            pick = skin_idx if skin_idx.size <= 128 else np.sort(rng_skin.choice(skin_idx, size=128, replace=False))
+            skin_rgb_pts = target_img.rgb.reshape(-1, 3)[pick].astype(np.float64)
+            orig_skin_lab = target_img.lab.reshape(-1, 3)[pick].astype(np.float64)
+            orig_skin_ab_mean = np.array([float(np.mean(orig_skin_lab[:, 1])), float(np.mean(orig_skin_lab[:, 2]))])
+
     def project(t: np.ndarray) -> np.ndarray:
         return _project_theta_full(
             theta=t,
@@ -709,6 +817,7 @@ def optimize_from_v1(
             options=opts,
             skin_protect_active=skin_protect_active,
             allow_black_lift=allow_black_lift,
+            exposure_cap_hi=exposure_cap_hi,
         )
 
     best_theta, init_loss, final_loss, iters, elapsed_s = _run_adam_optimization(
@@ -725,9 +834,18 @@ def optimize_from_v1(
         time_budget_s=time_budget_s,
         lr=config.OPT_LR,
         patience=config.OPT_PATIENCE,
+        skin_rgb_pts=skin_rgb_pts,
+        orig_skin_ab_mean=orig_skin_ab_mean,
+        skin_guard_weight=config.OPT_SKIN_GUARD_WEIGHT if skin_protect_active else 0.0,
     )
 
-    improved = final_loss < init_loss - 1e-4
+    # Verify actual SWD did not degrade due to regularization or integer slider rounding
+    v1_eval_lab, _ = diff_simulate_forward(tgt_rgb_pts, project(theta_init), blending=float(blending), balance=float(balance))
+    v1_swd_val, _, _, _ = objective.evaluate(v1_eval_lab)
+    opt_eval_lab, _ = diff_simulate_forward(tgt_rgb_pts, best_theta, blending=float(blending), balance=float(balance))
+    opt_swd_val, _, _, _ = objective.evaluate(opt_eval_lab)
+
+    improved = (final_loss < init_loss - 1e-4) and (opt_swd_val < v1_swd_val - 1e-3)
     if not improved:
         return OptimizationResult(
             settings=dict(v1_raw_settings),
@@ -943,6 +1061,13 @@ def refine_rendered_settings(
             )
 
     active_mask = _build_active_mask(opts, active_hsl_bands)
+    # In closed-loop refine, keep secondary luminance knobs frozen so Exposure/Contrast/Curve
+    # close the Adobe renderer gap cleanly without competing degrees of freedom
+    active_mask[IDX_WHITES] = False
+    active_mask[IDX_BLACKS] = False
+    active_mask[IDX_CG_SH_LUM] = False
+    active_mask[IDX_CG_MID_LUM] = False
+    active_mask[IDX_CG_HI_LUM] = False
     if not np.any(active_mask):
         return RefineResult(
             settings=dict(current_settings),
@@ -992,25 +1117,44 @@ def refine_rendered_settings(
         blending=blending,
         balance=balance,
         reg_lambda=config.REFINE_REG_LAMBDA,
-        curve_smooth_lambda=config.OPT_CURVE_SMOOTH_LAMBDA * 1.5,
+        curve_smooth_lambda=config.OPT_CURVE_SMOOTH_LAMBDA,
         max_iters=config.REFINE_OPT_ITERS,
         time_budget_s=config.REFINE_TIME_BUDGET_S,
-        lr=config.OPT_LR * 0.75,
-        patience=12,
+        lr=config.OPT_LR * 1.4,
+        patience=14,
     )
 
     # Apply damping η and user strength scaling to the residual delta
     step_scale = config.REFINE_STEP_DAMPING * opts.strength
     damped_delta = neutral_theta() + step_scale * (best_delta - neutral_theta())
-    damped_delta_settings = theta_to_settings(
+
+    # Fast predicted SWD evaluation on up to 8192 deterministic random valid pixels
+    # (avoids periodic stride aliasing and full 200k-pixel forward cache overhead)
+    all_flat_rgb = rendered_img.rgb.reshape(-1, 3)
+    valid_flat = np.flatnonzero(rendered_img.valid_mask.ravel())
+    if valid_flat.size < 32:
+        valid_flat = np.arange(all_flat_rgb.shape[0], dtype=np.int32)
+    n_eval = min(valid_flat.size, config.SWD_MAX_SAMPLES_PER_ZONE * 2)
+    if n_eval < valid_flat.size:
+        rng_eval = np.random.default_rng(config.SWD_SEED + 31)
+        eval_idx = rng_eval.choice(valid_flat, size=n_eval, replace=False)
+    else:
+        eval_idx = valid_flat
+    pred_lab_pts, _ = diff_simulate_forward(
+        all_flat_rgb[eval_idx],
         damped_delta,
-        baseline={},
-        options=replace(opts, is_raw=False),  # residual delta applied directly to rendered preview
-        blending=int(round(blending)),
-        balance=int(round(balance)),
+        blending=blending,
+        balance=balance,
     )
-    pred_rgb = simulate_settings(rendered_img.rgb, damped_delta_settings, baseline={})
-    pred_metrics = compute_zone_swd(ref_img, pred_rgb)
+    pred_lab_2d = pred_lab_pts.reshape(n_eval, 1, 3).astype(np.float32)
+    pred_img_lab = LoadedImage(
+        rgb=all_flat_rgb[eval_idx].reshape(n_eval, 1, 3),
+        lab=pred_lab_2d,
+        valid_mask=np.ones((n_eval, 1), dtype=bool),
+        orig_width=rendered_img.orig_width,
+        orig_height=rendered_img.orig_height,
+    )
+    pred_metrics = compute_zone_swd(ref_img, pred_img_lab)
     pred_zone_swd = float(pred_metrics.overall)
     pred_global_swd = float(pred_metrics.global_lab)
 

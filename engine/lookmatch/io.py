@@ -33,6 +33,15 @@ _LAB_DELTA = np.float32(6.0 / 29.0)
 _LAB_SLOPE = np.float32(1.0 / (3.0 * (6.0 / 29.0) ** 2))  # 7.787037037...
 _LAB_OFFSET = np.float32(4.0 / 29.0)
 
+# 4096-entry LUT for sRGB -> linear (piecewise linear interp max err < 3e-8, faster than np.power)
+_SRGB_LUT_N = 4096
+_SRGB_LUT_X = np.linspace(0.0, 1.0, _SRGB_LUT_N + 1, dtype=np.float64)
+_SRGB_TO_LIN_LUT = np.where(
+    _SRGB_LUT_X <= 0.04045,
+    _SRGB_LUT_X / 12.92,
+    np.power((_SRGB_LUT_X + 0.055) / 1.055, 2.4),
+).astype(np.float32)
+
 
 class ImageLoadError(ValueError):
     """Raised when an input image cannot be opened or is invalid."""
@@ -66,10 +75,19 @@ class LoadedImage:
         return max(self.orig_width, self.orig_height)
 
 
+def srgb_to_linear(rgb: np.ndarray) -> np.ndarray:
+    """Convert gamma-encoded sRGB [0, 1] to linear RGB [0, 1] via exact-precision 4096-entry LUT."""
+    x = np.clip(rgb.astype(np.float32, copy=False), np.float32(0.0), np.float32(1.0))
+    scaled = x * np.float32(_SRGB_LUT_N)
+    idx = scaled.astype(np.int32)
+    idx_hi = np.minimum(idx + 1, _SRGB_LUT_N)
+    frac = scaled - idx
+    return (_SRGB_TO_LIN_LUT[idx] + frac * (_SRGB_TO_LIN_LUT[idx_hi] - _SRGB_TO_LIN_LUT[idx])).astype(np.float32)
+
+
 def rgb_to_lab(rgb: np.ndarray) -> np.ndarray:
     """Convert float sRGB in [0, 1] to CIELAB (D65, 2° observer) float32."""
-    x = np.clip(rgb.astype(np.float32, copy=False), 0.0, 1.0)
-    lin = np.where(x <= np.float32(0.04045), x / np.float32(12.92), np.power((x + np.float32(0.055)) / np.float32(1.055), np.float32(2.4)))
+    lin = srgb_to_linear(rgb)
     xyz = lin @ _RGB_TO_XYZ.T
     xyz_n = xyz / _D65_WHITE
     f = np.where(xyz_n > _LAB_EPS, np.cbrt(np.maximum(xyz_n, np.float32(0.0))), _LAB_SLOPE * xyz_n + _LAB_OFFSET)
@@ -95,12 +113,6 @@ def lab_to_rgb(lab: np.ndarray) -> np.ndarray:
         np.float32(1.055) * np.power(lin, np.float32(1.0 / 2.4)) - np.float32(0.055),
     )
     return np.clip(srgb, np.float32(0.0), np.float32(1.0)).astype(np.float32)
-
-
-def srgb_to_linear(rgb: np.ndarray) -> np.ndarray:
-    """Convert gamma-encoded sRGB [0, 1] to linear RGB [0, 1]."""
-    x = np.clip(rgb.astype(np.float32, copy=False), 0.0, 1.0)
-    return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4)).astype(np.float32)
 
 
 def linear_to_srgb(linear: np.ndarray) -> np.ndarray:

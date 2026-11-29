@@ -208,24 +208,26 @@ SWD_SEED: int = 42
 # Phase 4: Differentiable Simulator Optimizer & Closed-Loop (PRD §9.3, FR-15)
 # ---------------------------------------------------------------------------
 OPT_ENABLED_DEFAULT: bool = True
-OPT_NUM_SAMPLES: int = 2048               # Stratified pixel cloud size for fast CPU optimization
-OPT_SWD_PROJECTIONS: int = 48             # Deterministic 3D Lab projections during optimization
-OPT_MAX_ITERS: int = 90                   # Deterministic Adam iteration cap
-OPT_TIME_BUDGET_S: float = 2.6            # Hard safety cutoff (well under 3.0s requirement)
-OPT_LR: float = 0.08                      # Adam learning rate in normalized [-1, 1] slider space
-OPT_GLOBAL_SWD_WEIGHT: float = 0.45       # Joint global Lab SWD weight for smooth cross-zone L* transport
-OPT_REG_LAMBDA: float = 0.08              # L2 pull toward zero/baseline (λ·||slider||²)
-OPT_CURVE_SMOOTH_LAMBDA: float = 1.5      # Second-difference smoothness penalty on 7-point tone curve
+OPT_NUM_SAMPLES: int = 1280               # Unbiased pixel cloud size for fast CPU optimization
+OPT_SWD_PROJECTIONS: int = 24             # Deterministic Fibonacci-sphere 3D Lab projections
+OPT_MAX_ITERS: int = 75                   # Deterministic Adam iteration cap
+OPT_TIME_BUDGET_S: float = 1.9            # Hard safety cutoff (keeps full analyze < 3.0s)
+OPT_LR: float = 0.035                     # Smooth Adam LR in normalized slider space (avoids step-1 overshoot)
+OPT_GLOBAL_SWD_WEIGHT: float = 0.30       # Joint global Lab SWD weight for smooth cross-zone L* transport
+OPT_REG_LAMBDA: float = 0.18              # Mean-normalized L2 pull toward zero/baseline (λ·mean(‖slider‖²))
+OPT_COLOR_REG_MULT: float = 1.20          # Slight extra regularization on chromatic tint knobs
+OPT_CURVE_SMOOTH_LAMBDA: float = 0.15     # Gentle 2nd-difference smoothness penalty on 7-point tone curve
+OPT_SKIN_GUARD_WEIGHT: float = 0.90       # Natural skin hue-cone guard weight when skin_protect active
 OPT_CHARBONNIER_EPS: float = 0.05         # Smooth W1 corner epsilon (Lab units)
-OPT_PATIENCE: int = 18                    # Early stop if loss stops improving
+OPT_PATIENCE: int = 14                    # Early stop if loss stops improving
 OPT_SEED: int = 42                        # Deterministic sampling & projection seed
 
 # Closed-loop refinement (FR-15)
 REFINE_MAX_ITERS_PLUGIN: int = 2          # Max Lightroom closed-loop passes
-REFINE_OPT_ITERS: int = 55                # Residual delta optimization steps
-REFINE_TIME_BUDGET_S: float = 1.8         # Time budget per refine call
-REFINE_STEP_DAMPING: float = 0.78         # Damping factor η to prevent Adobe-mismatch overshoot
-REFINE_REG_LAMBDA: float = 0.14           # Stronger regularization on residual corrections
+REFINE_OPT_ITERS: int = 60                # Residual delta optimization steps
+REFINE_TIME_BUDGET_S: float = 1.35        # Time budget per refine call (keeps total <= 10s NFR-01)
+REFINE_STEP_DAMPING: float = 0.85         # Damping factor η to prevent Adobe-mismatch overshoot
+REFINE_REG_LAMBDA: float = 0.03           # Light mean-normalized regularization on residual corrections
 REFINE_MIN_IMPROVEMENT_PCT: float = 2.0   # Stop if actual or predicted SWD improvement < 2%
 
 # Bounded step limits per single refine iteration (closed-loop discipline: small bounded passes)
@@ -238,6 +240,40 @@ REFINE_MAX_CG_SAT_STEP: float = 12.0
 REFINE_MAX_CG_LUM_STEP: float = 10.0
 REFINE_MAX_SAT_STEP: float = 15.0
 REFINE_MAX_HSL_STEP: float = 15.0
+
+# ---------------------------------------------------------------------------
+# Phase 5B: v2+ Presence, RGB Curves, Calibration, Scene Adapt & Modifiers
+# ---------------------------------------------------------------------------
+CLARITY_MID_SIGMA_FINE: float = 1.6
+CLARITY_MID_SIGMA_COARSE: float = 8.0
+CLARITY_MAX_EST: float = 25.0
+CLARITY_MIN_EST: float = -35.0
+CLARITY_NOISE_EPS: float = 3.0
+
+RGB_CURVE_ANCHORS: tuple[int, ...] = (0, 64, 128, 192, 255)
+RGB_CURVE_DAMPING: float = 0.32
+RGB_CURVE_MAX_DEVIATION: float = 12.0
+RGB_CURVE_RESIDUAL_EPS: float = 2.0
+
+# Asymmetric Idol Skin Guard limits (Phase 5B-1)
+IDOL_SKIN_HUE_LIMIT: float = 15.0
+IDOL_SKIN_ORANGE_SAT_MIN: float = -20.0
+IDOL_SKIN_ORANGE_SAT_MAX: float = 15.0
+IDOL_SKIN_ORANGE_LUM_MIN: float = -15.0
+IDOL_SKIN_ORANGE_LUM_MAX: float = 30.0
+
+# Scene-aware adaptation thresholds (Phase 5B-3)
+SCENE_LOW_LIGHT_MEDIAN_L: float = 32.0
+SCENE_LOW_LIGHT_SHADOW_RATIO: float = 0.55
+SCENE_HIGHLIGHT_CLIP_P98_L: float = 92.0
+
+# Quick Effect Modifier valid modes (Phase 5B-4)
+MODIFIER_CHOICES: dict[str, tuple[str, ...]] = {
+    "dreamy_glow": ("off", "soft", "strong"),
+    "porcelain_skin": ("off", "natural", "homma"),
+    "led_rescue": ("off", "auto", "force"),
+    "matte_fade": ("off", "soft", "strong"),
+}
 
 # ---------------------------------------------------------------------------
 # Confidence scoring (SKILL.md)
@@ -264,9 +300,18 @@ class AnalysisOptions:
 
     strength: float = 1.0
     skin_protect: bool | str = True
+    idol_skin_guard: bool = False
     use_xmp: bool = True
     is_raw: bool = True
     optimize: bool = OPT_ENABLED_DEFAULT
+    estimate_v2: bool = False
+    auto_adapt: bool = True
+    modifiers: tuple[tuple[str, str], ...] = (
+        ("dreamy_glow", "off"),
+        ("porcelain_skin", "off"),
+        ("led_rescue", "off"),
+        ("matte_fade", "off"),
+    )
     groups: tuple[tuple[str, bool], ...] = (
         ("tone", True),
         ("wb", True),
@@ -289,7 +334,18 @@ class AnalysisOptions:
 
     def group_enabled(self, group: str) -> bool:
         mapping = dict(self.groups)
+        if group == "presence":
+            return bool(mapping.get("presence", mapping.get("tone", False)))
+        if group == "calibration":
+            return bool(mapping.get("calibration", mapping.get("color_grading", False)))
         return bool(mapping.get(group, False))
+
+    def modifier_value(self, name: str) -> str:
+        mapping = dict(self.modifiers)
+        return str(mapping.get(name, "off"))
+
+    def has_active_modifiers(self) -> bool:
+        return any(val != "off" for _, val in self.modifiers)
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "AnalysisOptions":
@@ -321,6 +377,26 @@ class AnalysisOptions:
         use_xmp = bool(data.get("use_xmp", True))
         is_raw = bool(data.get("is_raw", True))
         optimize = bool(data.get("optimize", OPT_ENABLED_DEFAULT))
+        estimate_v2 = bool(data.get("estimate_v2", False))
+        auto_adapt = bool(data.get("auto_adapt", True))
+
+        # Parse 4 Quick Effect Modifiers (Phase 5B-4)
+        mod_map: dict[str, str] = {
+            "dreamy_glow": "off",
+            "porcelain_skin": "off",
+            "led_rescue": "off",
+            "matte_fade": "off",
+        }
+        raw_mods = data.get("modifiers")
+        if isinstance(raw_mods, dict):
+            for mod_key, allowed in MODIFIER_CHOICES.items():
+                if mod_key in raw_mods and raw_mods[mod_key] is not None:
+                    val_str = str(raw_mods[mod_key]).strip().lower()
+                    if val_str in allowed:
+                        mod_map[mod_key] = val_str
+
+        # Activate Idol Skin Guard if explicitly requested OR porcelain_skin boost is active
+        idol_skin_guard = bool(data.get("idol_skin_guard", False)) or (mod_map["porcelain_skin"] != "off")
 
         default_groups = {
             "tone": True,
@@ -342,8 +418,12 @@ class AnalysisOptions:
         return cls(
             strength=strength,
             skin_protect=skin_protect,
+            idol_skin_guard=idol_skin_guard,
             use_xmp=use_xmp,
             is_raw=is_raw,
             optimize=optimize,
+            estimate_v2=estimate_v2,
+            auto_adapt=auto_adapt,
+            modifiers=tuple(mod_map.items()),
             groups=tuple(default_groups.items()),
         )

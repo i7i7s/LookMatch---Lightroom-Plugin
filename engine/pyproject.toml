@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lookmatch"
-version = "0.5.0"
+version = "1.5.0"
 description = "LookMatch computer vision engine for estimating Adobe Lightroom Classic develop sliders from reference images"
 readme = "README.md"
 requires-python = ">=3.11"

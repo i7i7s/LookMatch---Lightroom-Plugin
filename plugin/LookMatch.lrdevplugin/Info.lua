@@ -8,6 +8,8 @@ return {
     LrSdkMinimumVersion = 12.0,
     LrToolkitIdentifier = "com.lookmatch.plugin",
     LrPluginName = "LookMatch",
+    LrPluginInfoUrl = "https://github.com/i7i7s/LookMatch---Lightroom-Plugin",
+    LrPluginInfoProvider = "PluginInfoProvider.lua",
 
     LrLibraryMenuItems = {
         {
@@ -48,10 +50,10 @@ return {
     },
 
     VERSION = {
-        major = 0,
+        major = 1,
         minor = 5,
         revision = 0,
-        build = "v0.5",
-        display = "0.5",
+        build = "20261129",
+        display = "1.5.0",
     },
 }

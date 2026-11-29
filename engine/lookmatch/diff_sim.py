@@ -120,14 +120,14 @@ def param_scales() -> np.ndarray:
 def _smoothstep_fwd_bwd(edge0: float, edge1: float, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     inv_span = 1.0 / max(1e-12, edge1 - edge0)
     raw = (x - edge0) * inv_span
-    t = np.clip(raw, 0.0, 1.0)
+    t = np.minimum(np.maximum(raw, 0.0), 1.0)
     val = t * t * (3.0 - 2.0 * t)
     dval_dx = np.where((raw > 0.0) & (raw < 1.0), 6.0 * t * (1.0 - t) * inv_span, 0.0)
     return val, dval_dx
 
 
 def _clip_fwd_bwd(x: np.ndarray, lo: float, hi: float) -> tuple[np.ndarray, np.ndarray]:
-    y = np.clip(x, lo, hi)
+    y = np.minimum(np.maximum(x, lo), hi)
     mask = ((x > lo) & (x < hi)).astype(np.float64)
     return y, mask
 
@@ -136,8 +136,9 @@ def _srgb_to_linear_fwd(x: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
     xc, mask = _clip_fwd_bwd(x, 0.0, 1.0)
     low = xc <= 0.04045
     base = np.where(low, 1.0, (xc + 0.055) / 1.055)
-    lin = np.where(low, xc / 12.92, np.power(base, 2.4))
-    d_lin_d_xc = np.where(low, 1.0 / 12.92, (2.4 / 1.055) * np.power(base, 1.4))
+    pow24 = np.power(base, 2.4)
+    lin = np.where(low, xc / 12.92, pow24)
+    d_lin_d_xc = np.where(low, 1.0 / 12.92, (2.4 / 1.055) * (pow24 / base))
     return lin, {"d_x": d_lin_d_xc * mask}
 
 
@@ -145,8 +146,9 @@ def _linear_to_srgb_fwd(x: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
     xc, mask = _clip_fwd_bwd(x, 0.0, 1.0)
     low = xc <= 0.0031308
     safe_x = np.where(low, 1.0, xc)
-    srgb = np.where(low, xc * 12.92, 1.055 * np.power(safe_x, 1.0 / 2.4) - 0.055)
-    d_srgb_d_xc = np.where(low, 12.92, (1.055 / 2.4) * np.power(safe_x, 1.0 / 2.4 - 1.0))
+    pow_inv = np.power(safe_x, 1.0 / 2.4)
+    srgb = np.where(low, xc * 12.92, 1.055 * pow_inv - 0.055)
+    d_srgb_d_xc = np.where(low, 12.92, (1.055 / 2.4) * (pow_inv / safe_x))
     return srgb, {"d_x": d_srgb_d_xc * mask}
 
 
@@ -156,8 +158,9 @@ def _rgb_to_lab_fwd(rgb: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
     xyz_n = xyz / _D65_WHITE
     above = xyz_n > _LAB_EPS
     safe = np.where(above, xyz_n, 1.0)
-    f = np.where(above, np.cbrt(safe), _LAB_SLOPE * xyz_n + _LAB_OFFSET)
-    df_dxyzn = np.where(above, (1.0 / 3.0) * np.power(safe, -2.0 / 3.0), _LAB_SLOPE)
+    cbrt_safe = np.cbrt(safe)
+    f = np.where(above, cbrt_safe, _LAB_SLOPE * xyz_n + _LAB_OFFSET)
+    df_dxyzn = np.where(above, 1.0 / (3.0 * cbrt_safe * cbrt_safe), _LAB_SLOPE)
 
     l_chan = 116.0 * f[:, 1] - 16.0
     a_chan = 500.0 * (f[:, 0] - f[:, 1])
@@ -362,7 +365,7 @@ def _tone_stage_fwd(rgb: np.ndarray, theta: np.ndarray) -> tuple[np.ndarray, dic
     u = np.maximum(1e-8, np.where(is_low, 2.0 * xc, 2.0 * (1.0 - xc)))
     u_pow = np.power(u, slope)
     rgb_con = np.where(is_low, 0.5 * u_pow, 1.0 - 0.5 * u_pow)
-    dcon_dx = slope * np.power(u, slope - 1.0) * con_clip_in
+    dcon_dx = slope * (u_pow / u) * con_clip_in
     dcon_dslope = np.where(is_low, 0.5 * u_pow * np.log(u), -0.5 * u_pow * np.log(u))
 
     # 1c. Highlights / Shadows / Whites / Blacks
@@ -791,25 +794,35 @@ def _rgb_to_hsv_bwd(
     return g_rgb
 
 
+_HSV_SECTOR_R = np.array([0, 1, 2, 2, 1, 0], dtype=np.int32)
+_HSV_SECTOR_G = np.array([1, 0, 0, 1, 2, 2], dtype=np.int32)
+_HSV_SECTOR_B = np.array([2, 2, 1, 0, 0, 1], dtype=np.int32)
+_HSV_C_CHAN = np.array([0, 1, 1, 2, 2, 0], dtype=np.int32)
+_HSV_X_CHAN = np.array([1, 0, 2, 1, 0, 2], dtype=np.int32)
+
+
 def _hsv_to_rgb_fwd(h: np.ndarray, s: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
     h_mod = np.mod(h, 360.0)
     c = v * s
     hp = h_mod / 60.0
     sector = np.floor(hp).astype(np.int32) % 6
-    f = hp - np.floor(hp)  # fractional part in [0, 1)
-    even = (sector % 2) == 0
-    # On even sectors x = c * f; on odd sectors x = c * (1 - f)
+    f = hp - np.floor(hp)
+    even = (sector & 1) == 0
     ramp = np.where(even, f, 1.0 - f)
     dramp_dh = np.where(even, 1.0 / 60.0, -1.0 / 60.0)
     x = c * ramp
     m = v - c
-    z = np.zeros_like(c)
 
-    r1 = np.select([sector == 0, sector == 1, sector == 2, sector == 3, sector == 4, sector == 5], [c, x, z, z, x, c], default=z)
-    g1 = np.select([sector == 0, sector == 1, sector == 2, sector == 3, sector == 4, sector == 5], [x, c, c, x, z, z], default=z)
-    b1 = np.select([sector == 0, sector == 1, sector == 2, sector == 3, sector == 4, sector == 5], [z, z, x, c, c, x], default=z)
-
-    rgb_raw = np.stack((r1 + m, g1 + m, b1 + m), axis=-1)
+    vals = np.stack((c + m, x + m, m), axis=-1)  # (N, 3): [c+m, x+m, m]
+    idx = np.arange(h.size)
+    rgb_raw = np.stack(
+        (
+            vals[idx, _HSV_SECTOR_R[sector]],
+            vals[idx, _HSV_SECTOR_G[sector]],
+            vals[idx, _HSV_SECTOR_B[sector]],
+        ),
+        axis=-1,
+    )
     rgb, clip_mask = _clip_fwd_bwd(rgb_raw, 0.0, 1.0)
     return rgb, {
         "sector": sector, "s": s, "v": v, "c": c,
@@ -819,23 +832,13 @@ def _hsv_to_rgb_fwd(h: np.ndarray, s: np.ndarray, v: np.ndarray) -> tuple[np.nda
 
 def _hsv_to_rgb_bwd(g_rgb: np.ndarray, cache: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     g = g_rgb * cache["clip_mask"]
-    gr, gg, gb = g[:, 0], g[:, 1], g[:, 2]
     sec = cache["sector"]
+    idx = np.arange(sec.size)
 
-    # Channel mapping per sector: (c_chan, x_chan, 0_chan)
-    g_c_from_rgb = np.select(
-        [sec == 0, sec == 1, sec == 2, sec == 3, sec == 4, sec == 5],
-        [gr, gg, gg, gb, gb, gr],
-        default=0.0,
-    )
-    g_x = np.select(
-        [sec == 0, sec == 1, sec == 2, sec == 3, sec == 4, sec == 5],
-        [gg, gr, gb, gg, gr, gb],
-        default=0.0,
-    )
-    g_m = gr + gg + gb
+    g_c_from_rgb = g[idx, _HSV_C_CHAN[sec]]
+    g_x = g[idx, _HSV_X_CHAN[sec]]
+    g_m = g[:, 0] + g[:, 1] + g[:, 2]
 
-    # x = c * ramp, m = v - c, c = v * s
     g_c = g_c_from_rgb + g_x * cache["ramp"] - g_m
     g_v = g_m + g_c * cache["s"]
     g_s = g_c * cache["v"]
@@ -843,30 +846,35 @@ def _hsv_to_rgb_bwd(g_rgb: np.ndarray, cache: dict[str, Any]) -> tuple[np.ndarra
     return g_h, g_s, g_v
 
 
+_HSL_SEG_NEXT = np.array([(i + 1) % HSL_BAND_CENTERS.size for i in range(HSL_BAND_CENTERS.size)], dtype=np.int32)
+_HSL_SEG_SPANS = np.array(
+    [(float(HSL_BAND_CENTERS[(i + 1) % HSL_BAND_CENTERS.size]) - float(HSL_BAND_CENTERS[i])) % 360.0 for i in range(HSL_BAND_CENTERS.size)],
+    dtype=np.float64,
+)
+
+
 def _hsl_band_weights_fwd(h: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Compute raised-cosine HSL weights `(N, 8)` and derivative `dw/dh` `(N, 8)`."""
+    """Compute raised-cosine HSL weights `(N, 8)` and derivative `dw/dh` `(N, 8)` in one vectorized pass."""
     n_pts = h.size
     n_bands = HSL_BAND_CENTERS.size
     h_mod = np.mod(h, 360.0)
+    seg = np.searchsorted(HSL_BAND_CENTERS, h_mod, side="right") - 1
+    seg = np.where(seg < 0, n_bands - 1, seg)
+    nxt = _HSL_SEG_NEXT[seg]
+    span = _HSL_SEG_SPANS[seg]
+    t = (h_mod - HSL_BAND_CENTERS[seg]) / span
+
+    angle = math.pi * t
+    w0 = 0.5 * (1.0 + np.cos(angle))
+    dw0 = -0.5 * (math.pi / span) * np.sin(angle)
+
+    rows = np.arange(n_pts)
     w = np.zeros((n_pts, n_bands), dtype=np.float64)
     dw = np.zeros((n_pts, n_bands), dtype=np.float64)
-
-    for i in range(n_bands):
-        c0 = float(HSL_BAND_CENTERS[i])
-        c1 = float(HSL_BAND_CENTERS[(i + 1) % n_bands])
-        span = (c1 - c0) % 360.0
-        offset = np.mod(h_mod - c0, 360.0)
-        in_seg = offset < span
-        if np.any(in_seg):
-            t = offset[in_seg] / span
-            w0 = 0.5 * (1.0 + np.cos(math.pi * t))
-            dw0 = -0.5 * (math.pi / span) * np.sin(math.pi * t)
-            j = (i + 1) % n_bands
-            w[in_seg, i] += w0
-            w[in_seg, j] += 1.0 - w0
-            dw[in_seg, i] += dw0
-            dw[in_seg, j] -= dw0
-
+    w[rows, seg] = w0
+    w[rows, nxt] = 1.0 - w0
+    dw[rows, seg] = dw0
+    dw[rows, nxt] = -dw0
     return w, dw
 
 
@@ -1001,12 +1009,20 @@ def diff_simulate_forward(
     theta: np.ndarray,
     blending: float = config.CG_DEFAULT_BLENDING,
     balance: float = config.CG_DEFAULT_BALANCE,
+    skip_hsl: bool = False,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Run differentiable Lightroom pipeline `(N, 3) sRGB -> (N, 3) CIELAB` and return cache."""
     rgb0 = np.asarray(rgb_pts, dtype=np.float64)
     rgb1, tone_cache = _tone_stage_fwd(rgb0, theta)
     lab1, r2l_cache = _rgb_to_lab_fwd(rgb1)
     lab2, lab_cache = _lab_stages_fwd(lab1, theta, blending=blending, balance=balance)
+    if skip_hsl:
+        return lab2, {
+            "tone_cache": tone_cache,
+            "r2l_cache": r2l_cache,
+            "lab_cache": lab_cache,
+            "hsl_cache": None,
+        }
     lab3, hsl_cache = _hsl_stage_fwd(lab2, theta)
     return lab3, {
         "tone_cache": tone_cache,
@@ -1022,7 +1038,10 @@ def diff_simulate_backward(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Reverse-mode backpropagation returning `(g_theta [50], g_rgb_in [N, 3])`."""
     g_theta = np.zeros(PARAM_COUNT, dtype=np.float64)
-    g_lab2 = _hsl_stage_bwd(g_lab_out, cache["hsl_cache"], g_theta)
+    if cache["hsl_cache"] is not None:
+        g_lab2 = _hsl_stage_bwd(g_lab_out, cache["hsl_cache"], g_theta)
+    else:
+        g_lab2 = g_lab_out
     g_lab1 = _lab_stages_bwd(g_lab2, cache["lab_cache"], g_theta)
     g_rgb1 = _rgb_to_lab_bwd(g_lab1, cache["r2l_cache"])
     g_rgb0 = _tone_stage_bwd(g_rgb1, cache["tone_cache"], g_theta)

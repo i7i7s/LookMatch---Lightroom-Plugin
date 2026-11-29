@@ -1,20 +1,13 @@
 --[[
     LookMatch.lua
-    Menu utama: "LookMatch..." (v0.5 — Fase 3 Fitur P1)
-    Alur end-to-end:
-      1. Validasi foto terpilih (+ saring video + guard AI LrC 15.5)
-      2. Tampilkan Dialog v0.5 (referensi disk / foto katalog pertama, kekuatan,
-         5 grup slider FR-10, lindungi kulit FR-11, simpan preset FR-14, opsi lanjutan)
-      3. Siapkan folder temp unik per sesi + cleanup handler otomatis
-      4. Jika memakai referensi katalog (US-10), export preview 768px dari foto pertama
-      5. Loop batch per foto (LrProgressScope cancelable di setiap tahap, isolasi error per foto):
-         a. Ambil baseline photo:getDevelopSettings() + fileFormat (Mode A)
-         b. Export preview 768px sRGB JPEG via LrExportSession
-         c. Jalankan lookmatch.exe analyze (--ref-cache + options.json)
-         d. Tangani XMP (US-12) sekali per sesi jika xmpBehavior == 'ask'
-         e. Filter defensif & terapkan slider dalam 1 catalog:withWriteAccessDo (1x Ctrl+Z)
-      6. Jika "Simpan sebagai Preset" aktif, buat file .xmp di folder "LookMatch"
-      7. Tampilkan ringkasan batch matang ("18 berhasil, 2 gagal: ...")
+    Menu utama: "LookMatch..." (v1.5 — Idol Look Studio Korea x JKT48 + Mode Foto Referensi v1.0)
+    Mendukung dua mode sumber:
+      - Mode Foto Referensi (v1.0 utuh): analisis piksel + Optimizer SWD + Closed-Loop FR-15
+        + XMP shortcut + opsi parameter v2+ (Clarity2012 & RGB curves) + Efek Cepat Idol.
+      - Mode Preset Idol (Korea x JKT48): 10 Preset terkurasi + Auto-Adaptasi Pencahayaan Target
+        (low-light, spotlight/backlit, LED cast) + 4 Efek Cepat Idol + Idol Skin Guard asimetris.
+    Keduanya mendukung batch cancelable, Preview US-09, Develop Preset .xmp (FR-14),
+    Laporan Slider + Scene (FR-16), dan 1x Ctrl+Z Undo.
 ]]
 
 local LrApplication = import 'LrApplication'
@@ -30,9 +23,9 @@ local LrTasks = import 'LrTasks'
 local Dialog = dofile(LrPathUtils.child(_PLUGIN.path, 'Dialog.lua'))
 local Engine = dofile(LrPathUtils.child(_PLUGIN.path, 'Engine.lua'))
 local Preset = dofile(LrPathUtils.child(_PLUGIN.path, 'Preset.lua'))
+local Report = dofile(LrPathUtils.child(_PLUGIN.path, 'Report.lua'))
 local logger = dofile(LrPathUtils.child(_PLUGIN.path, 'Logger.lua'))
 
--- Salin baseline develop settings tingkat atas + tambahkan fileFormat agar engine deteksi RAW vs non-RAW
 local function buildBaselinePayload(photo, fileFormat)
     local raw = photo:getDevelopSettings() or {}
     local payload = {}
@@ -43,7 +36,6 @@ local function buildBaselinePayload(photo, fileFormat)
     return payload
 end
 
--- Export 1 foto ke JPEG sRGB 768px di folder kerja
 local function exportPreview768(photo, destDir, progress)
     local exportSettings = {
         LR_format = 'JPEG',
@@ -100,10 +92,21 @@ local function buildOptions(userChoice, useXmp)
     end
 
     local g = userChoice.groups or {}
+    local m = userChoice.modifiers or {}
     return {
         strength = (userChoice.strength or 80) / 100.0,
         skin_protect = skinOpt,
+        idol_skin_guard = (userChoice.idolSkinGuard == true),
+        auto_adapt = (userChoice.autoAdapt ~= false),
+        estimate_v2 = (userChoice.estimateV2 == true),
         use_xmp = useXmp and true or false,
+        optimize = (userChoice.useOptimizer ~= false),
+        modifiers = {
+            dreamy_glow = m.dreamy_glow or 'off',
+            porcelain_skin = m.porcelain_skin or 'off',
+            led_rescue = m.led_rescue or 'off',
+            matte_fade = m.matte_fade or 'off',
+        },
         groups = {
             tone = g.tone and true or false,
             wb = g.wb and true or false,
@@ -112,6 +115,24 @@ local function buildOptions(userChoice, useXmp)
             effects = g.effects and true or false,
         },
     }
+end
+
+local function applySettingsToPhoto(catalog, photo, settings, historyName)
+    return catalog:withWriteAccessDo(historyName, function()
+        photo:applyDevelopSettings(settings, historyName)
+        if type(photo.needsUpdateAISettings) == 'function'
+            and type(photo.updateAISettings) == 'function'
+        then
+            local okNeed, needsUpd = LrTasks.pcall(function()
+                return photo:needsUpdateAISettings()
+            end)
+            if okNeed and needsUpd then
+                LrTasks.pcall(function()
+                    photo:updateAISettings()
+                end)
+            end
+        end
+    end, { timeout = 15 })
 end
 
 local function createUniqueSessionDir()
@@ -143,7 +164,7 @@ end
 
 LrTasks.startAsyncTask(function()
     LrFunctionContext.callWithContext('LookMatchMain', function(context)
-        logger:info('=== LookMatch v0.5 dimulai ===')
+        logger:info('=== LookMatch v1.5 dimulai ===')
 
         local catalog = LrApplication.activeCatalog()
         local selected = catalog:getTargetPhotos()
@@ -156,7 +177,6 @@ LrTasks.startAsyncTask(function()
             return
         end
 
-        -- Saring file video (hanya foto yang dapat di-develop)
         local rawMetaAll = catalog:batchGetRawMetadata(selected, { 'isVideo', 'fileFormat' })
         local fmtMetaAll = catalog:batchGetFormattedMetadata(selected, { 'fileName' })
         local photos = {}
@@ -180,20 +200,27 @@ LrTasks.startAsyncTask(function()
         end
 
         local firstPhotoName = (fmtMetaAll[photos[1]] and fmtMetaAll[photos[1]].fileName) or 'Foto #1'
+        local firstFormat = (rawMetaAll[photos[1]] and rawMetaAll[photos[1]].fileFormat) or 'RAW'
+        local secondPhoto = (#photos >= 2) and photos[2] or nil
+        local secondFormat = (secondPhoto and rawMetaAll[secondPhoto] and rawMetaAll[secondPhoto].fileFormat) or 'RAW'
 
-        -- Tampilkan Dialog v0.5
+        -- Tampilkan Dialog v1.0 (termasuk Preview Simulasi US-09)
         local userChoice = Dialog.show({
             photoCount = #photos,
             skippedVideoCount = skippedVideos,
             firstPhotoName = firstPhotoName,
             canUseCatalogRef = (#photos >= 2),
+            previewTargetPhoto = photos[1],
+            previewTargetFormat = firstFormat,
+            catalogRefPhoto = photos[1],
+            secondTargetPhoto = secondPhoto,
+            secondTargetFormat = secondFormat,
         })
         if not userChoice then
             logger:info('LookMatch dibatalkan oleh user di dialog.')
             return
         end
 
-        -- Verifikasi ketersediaan executable engine sebelum memodifikasi apa pun (NFR-05)
         local exePath, exeExists = Engine.getExecutablePath()
         if not exeExists then
             logger:errorf('Engine tidak ditemukan di: %s', tostring(exePath))
@@ -210,10 +237,10 @@ LrTasks.startAsyncTask(function()
             return
         end
 
-        -- Pisahkan foto referensi bila mode US-10 (referensi dari katalog) dipilih
+        local isIdolPresetMode = (userChoice.sourceMode == 'idol_preset')
         local catalogRefPhoto = nil
         local targetPhotos = photos
-        if userChoice.useCatalogRef then
+        if (not isIdolPresetMode) and userChoice.useCatalogRef then
             if #photos < 2 then
                 LrDialogs.message(
                     'LookMatch: Butuh Minimal 2 Foto',
@@ -229,7 +256,7 @@ LrTasks.startAsyncTask(function()
             end
         end
 
-        -- Guard AI Lightroom Classic 15.5 (SDK 15.3): lewati foto target yang sedang dikunci AI Denoise/Enhance
+        -- Guard AI Lightroom Classic 15.5 (SDK 15.3)
         local lockedCount = 0
         if type(catalog.getPhotosAvailableForEditing) == 'function' then
             local okAvail, availablePhotos, unavailablePhotos = LrTasks.pcall(function()
@@ -252,7 +279,6 @@ LrTasks.startAsyncTask(function()
             return
         end
 
-        -- Buat folder temp unik per sesi & daftarkan cleanup handler (selalu jalan walau error/cancel)
         local sessionDir = createUniqueSessionDir()
         logger:infof('Folder temp sesi dibuat: %s', sessionDir)
 
@@ -269,16 +295,17 @@ LrTasks.startAsyncTask(function()
 
         local total = #targetPhotos
         local progress = LrProgressScope {
-            title = 'LookMatch',
-            caption = 'Menyiapkan referensi...',
+            title = isIdolPresetMode and 'LookMatch v1.5 — Idol Look Studio' or 'LookMatch v1.5',
+            caption = isIdolPresetMode and 'Menyiapkan Preset Idol Adaptif...' or 'Menyiapkan referensi...',
             functionContext = context,
         }
         progress:setCancelable(true)
 
-        -- Siapkan path referensi (dari file disk atau export foto pertama katalog)
         local refPath = userChoice.refPath
-        local refBaseName = LrPathUtils.leafName(refPath) or 'Referensi'
-        if catalogRefPhoto then
+        local refBaseName = isIdolPresetMode
+            and (userChoice.idolPresetName or userChoice.idolPresetId or 'Idol Preset')
+            or (LrPathUtils.leafName(refPath) or 'Referensi')
+        if (not isIdolPresetMode) and catalogRefPhoto then
             progress:setCaption('Mengekspor referensi dari katalog: ' .. firstPhotoName .. '...')
             local refWorkDir = LrPathUtils.child(sessionDir, 'catalog_ref')
             LrFileUtils.createAllDirectories(refWorkDir)
@@ -300,13 +327,12 @@ LrTasks.startAsyncTask(function()
             end
             refPath = refPathOrErr
             refBaseName = firstPhotoName
-            logger:infof('Referensi katalog diekspor: %s -> %s', firstPhotoName, refPath)
         end
 
-        local historyName = 'LookMatch: ' .. refBaseName
+        local historyName = isIdolPresetMode and ('LookMatch Idol: ' .. refBaseName) or ('LookMatch: ' .. refBaseName)
         local refCachePath = LrPathUtils.child(sessionDir, 'ref_cache.npz')
 
-        local useXmpForBatch = (not catalogRefPhoto) and (userChoice.xmpBehavior ~= 'pixel')
+        local useXmpForBatch = (not isIdolPresetMode) and (not catalogRefPhoto) and (userChoice.xmpBehavior ~= 'pixel')
         local xmpAsked = false
         local appliedCount = 0
         local processedCount = 0
@@ -315,6 +341,7 @@ LrTasks.startAsyncTask(function()
         local errorEntries = {}
         local lastSource = 'pixel'
         local firstAppliedSettings = nil
+        local firstReportInfo = nil
         local tStart = LrDate.currentTime()
 
         for i, photo in ipairs(targetPhotos) do
@@ -332,50 +359,50 @@ LrTasks.startAsyncTask(function()
             local photoErr = nil
             local shouldAbortBatch = false
 
-            -- Bungkus seluruh pemrosesan 1 foto dengan LrTasks.pcall agar error satu foto tidak menghentikan foto lain
             local okStep, stepErr = LrTasks.pcall(function()
                 LrFileUtils.createAllDirectories(photoWorkDir)
 
-                -- 1. Ambil baseline (Mode A, PRD §8)
+                -- 1. Baca baseline (Mode A, PRD §8)
                 progress:setCaption(string.format('Foto %d/%d: %s — membaca baseline...', i, total, fileName))
                 local baselinePayload = buildBaselinePayload(photo, fileFormat)
+                if progress:isCanceled() then canceled = true; return end
 
-                if progress:isCanceled() then
-                    canceled = true
-                    return
-                end
-
-                -- 2. Export preview 768 px sRGB ke folder temp sesi
+                -- 2. Export preview 768 px sRGB
                 progress:setCaption(string.format('Foto %d/%d: %s — export preview 768 px...', i, total, fileName))
                 local okExport, exportedPathOrErr = exportPreview768(photo, photoWorkDir, progress)
-                if progress:isCanceled() then
-                    canceled = true
-                    return
-                end
+                if progress:isCanceled() then canceled = true; return end
                 if not okExport then
                     photoErr = 'Export preview gagal: ' .. tostring(exportedPathOrErr)
                     return
                 end
 
-                -- 3. Panggil engine lewat LrTasks.execute (dengan --ref-cache untuk batch)
-                progress:setCaption(string.format('Foto %d/%d: %s — analisis warna...', i, total, fileName))
-                local okEng, resultOrErr, exitCode = Engine.analyze({
-                    refPath = refPath,
-                    targetPath = exportedPathOrErr,
-                    baselineTable = baselinePayload,
-                    optionsTable = buildOptions(userChoice, useXmpForBatch),
-                    workDir = photoWorkDir,
-                    refCachePath = refCachePath,
-                })
-
-                if progress:isCanceled() then
-                    canceled = true
-                    return
+                -- 3. Analisis awal: Preset Idol Adaptif ATAU Foto Referensi (v1 + SWD Optimizer)
+                local optsTable = buildOptions(userChoice, useXmpForBatch)
+                local okEng, resultOrErr, exitCode
+                if isIdolPresetMode then
+                    progress:setCaption(string.format('Foto %d/%d: %s — adaptasi Preset Idol...', i, total, fileName))
+                    okEng, resultOrErr, exitCode = Engine.applyPreset({
+                        presetId = userChoice.idolPresetId,
+                        targetPath = exportedPathOrErr,
+                        baselineTable = baselinePayload,
+                        optionsTable = optsTable,
+                        workDir = photoWorkDir,
+                    })
+                else
+                    progress:setCaption(string.format('Foto %d/%d: %s — analisis & optimasi warna...', i, total, fileName))
+                    okEng, resultOrErr, exitCode = Engine.analyze({
+                        refPath = refPath,
+                        targetPath = exportedPathOrErr,
+                        baselineTable = baselinePayload,
+                        optionsTable = optsTable,
+                        workDir = photoWorkDir,
+                        refCachePath = refCachePath,
+                    })
                 end
-
+                if progress:isCanceled() then canceled = true; return end
                 if not okEng then
                     photoErr = tostring(resultOrErr)
-                    if exitCode == -1 or (i == 1 and exitCode == 2 and LrFileUtils.exists(refPath) ~= 'file') then
+                    if exitCode == -1 or ((not isIdolPresetMode) and i == 1 and exitCode == 2 and LrFileUtils.exists(refPath) ~= 'file') then
                         shouldAbortBatch = true
                         fatalError = photoErr
                     end
@@ -384,8 +411,8 @@ LrTasks.startAsyncTask(function()
 
                 local result = resultOrErr
 
-                -- 4. Jalur metadata XMP (US-12 / FR-04 & FR-05)
-                if result.source == 'xmp' and not xmpAsked then
+                -- 4. Jalur metadata XMP (US-12 / FR-04 & FR-05, khusus Mode Foto Referensi)
+                if (not isIdolPresetMode) and result.source == 'xmp' and not xmpAsked then
                     xmpAsked = true
                     local confirmChoice = LrDialogs.confirm(
                         'Metadata Lightroom Ditemukan',
@@ -396,40 +423,32 @@ LrTasks.startAsyncTask(function()
                     )
                     if confirmChoice == 'other' then
                         canceled = true
-                        logger:info('User membatalkan saat konfirmasi metadata XMP.')
                         return
                     elseif confirmChoice == 'cancel' then
                         useXmpForBatch = false
-                        logger:info('User memilih analisis piksel (mengabaikan metadata XMP).')
+                        optsTable = buildOptions(userChoice, false)
                         progress:setCaption(string.format('Foto %d/%d: %s — analisis piksel...', i, total, fileName))
                         local okPix, pixResultOrErr = Engine.analyze({
                             refPath = refPath,
                             targetPath = exportedPathOrErr,
                             baselineTable = baselinePayload,
-                            optionsTable = buildOptions(userChoice, false),
+                            optionsTable = optsTable,
                             workDir = photoWorkDir,
                             refCachePath = refCachePath,
                         })
-                        if progress:isCanceled() then
-                            canceled = true
-                            return
-                        end
+                        if progress:isCanceled() then canceled = true; return end
                         if not okPix then
                             photoErr = tostring(pixResultOrErr)
                             return
                         end
                         result = pixResultOrErr
-                    else
-                        logger:info('User memilih memakai settingan Lightroom asli (XMP).')
                     end
                 end
 
-                -- 5. Filter defensif berdasar group_keys dari engine & terapkan dalam 1 transaksi write (1x Ctrl+Z)
                 lastSource = tostring(result.source or 'pixel')
-                if type(result.warnings) == 'table' then
-                    for _, w in ipairs(result.warnings) do
-                        logger:warnf('[%s] Engine warning: %s', fileName, tostring(w))
-                    end
+                local warningsList = (type(result.warnings) == 'table') and result.warnings or {}
+                for _, w in ipairs(warningsList) do
+                    logger:warnf('[%s] Engine warning: %s', fileName, tostring(w))
                 end
 
                 local groupKeys = (type(result.meta) == 'table') and result.meta.group_keys or nil
@@ -443,51 +462,168 @@ LrTasks.startAsyncTask(function()
                     return
                 end
 
-                if progress:isCanceled() then
-                    canceled = true
+                if progress:isCanceled() then canceled = true; return end
+
+                -- 5. Terapkan slider awal
+                progress:setCaption(string.format('Foto %d/%d: %s — menerapkan slider...', i, total, fileName))
+                local writeStatus = applySettingsToPhoto(catalog, photo, applySettings, historyName)
+                if writeStatus ~= 'executed' then
+                    photoErr = 'Lightroom menolak akses tulis katalog (status: ' .. tostring(writeStatus) .. ').'
                     return
                 end
 
-                progress:setCaption(string.format('Foto %d/%d: %s — menerapkan slider...', i, total, fileName))
-                local writeStatus = catalog:withWriteAccessDo(historyName, function()
-                    photo:applyDevelopSettings(applySettings, historyName)
-                    if type(photo.needsUpdateAISettings) == 'function'
-                        and type(photo.updateAISettings) == 'function'
-                    then
-                        local okNeed, needsUpd = LrTasks.pcall(function()
-                            return photo:needsUpdateAISettings()
-                        end)
-                        if okNeed and needsUpd then
-                            LrTasks.pcall(function()
-                                photo:updateAISettings()
-                            end)
+                -- 6. Closed-Loop Refinement (FR-15): khusus Mode Foto Referensi
+                local finalAppliedSettings = applySettings
+                local maxClIters = tonumber(userChoice.closedLoopMaxIters) or 0
+                local clEnabled = (not isIdolPresetMode) and (maxClIters > 0) and (lastSource == 'pixel') and ((userChoice.strength or 0) > 0)
+                local clSummary = {
+                    enabled = clEnabled,
+                    iterations = 0,
+                    initialSwd = nil,
+                    finalSwd = nil,
+                    reason = '',
+                }
+
+                if clEnabled and not progress:isCanceled() then
+                    local bestSettings = applySettings
+                    local bestSwd = nil
+                    local prevSwd = nil
+                    local currSettings = applySettings
+
+                    for iter = 1, maxClIters do
+                        if progress:isCanceled() then
+                            canceled = true
+                            break
+                        end
+
+                        local clDir = LrPathUtils.child(photoWorkDir, string.format('cl_%d', iter))
+                        LrFileUtils.createAllDirectories(clDir)
+
+                        progress:setCaption(string.format('Foto %d/%d: %s — closed-loop %d/%d (export render Lightroom)...', i, total, fileName, iter, maxClIters))
+                        local okClExp, clRenderPathOrErr = exportPreview768(photo, clDir, progress)
+                        if progress:isCanceled() then canceled = true; break end
+                        if not okClExp then
+                            clSummary.reason = 'Export ulang closed-loop gagal: ' .. tostring(clRenderPathOrErr)
+                            logger:warnf('[%s] %s', fileName, clSummary.reason)
+                            break
+                        end
+
+                        progress:setCaption(string.format('Foto %d/%d: %s — closed-loop %d/%d (koreksi selisih Adobe)...', i, total, fileName, iter, maxClIters))
+                        local okRef, refResOrErr = Engine.refine({
+                            refPath = refPath,
+                            renderedPath = clRenderPathOrErr,
+                            currentSettings = currSettings,
+                            baselineTable = baselinePayload,
+                            optionsTable = optsTable,
+                            workDir = clDir,
+                            refCachePath = refCachePath,
+                            prevSwd = prevSwd,
+                        })
+                        if progress:isCanceled() then canceled = true; break end
+                        if not okRef then
+                            clSummary.reason = tostring(refResOrErr)
+                            logger:warnf('[%s] Closed-loop iter %d dilewati: %s', fileName, iter, clSummary.reason)
+                            break
+                        end
+
+                        local rInfo = refResOrErr.refine or {}
+                        local currSwd = tonumber(rInfo.current_swd)
+                        if currSwd then
+                            if not clSummary.initialSwd then
+                                clSummary.initialSwd = currSwd
+                                bestSwd = currSwd
+                                clSummary.finalSwd = currSwd
+                            elseif currSwd < bestSwd then
+                                bestSwd = currSwd
+                                bestSettings = currSettings
+                                clSummary.finalSwd = currSwd
+                            else
+                                -- Overshoot guard: render Lightroom malah menjauh -> kembalikan state terbaik
+                                logger:infof('[%s] Closed-loop overshoot guard (SWD %.3f > terbaik %.3f), mengembalikan state terbaik.', fileName, currSwd, bestSwd)
+                                applySettingsToPhoto(catalog, photo, bestSettings, historyName)
+                                finalAppliedSettings = bestSettings
+                                clSummary.reason = 'Berhenti lebih awal (overshoot guard menjaga hasil terbaik).'
+                                break
+                            end
+                        end
+
+                        if not rInfo.should_apply or rInfo.converged then
+                            clSummary.reason = tostring(rInfo.reason or 'Sudah konvergen.')
+                            logger:infof('[%s] Closed-loop berhenti pada iter %d: %s', fileName, iter, clSummary.reason)
+                            break
+                        end
+
+                        local refGroupKeys = (type(refResOrErr.meta) == 'table') and refResOrErr.meta.group_keys or groupKeys
+                        local refinedClean, refParamCount = Engine.sanitizeSettingsForApply(
+                            refResOrErr.settings,
+                            userChoice.groups,
+                            refGroupKeys
+                        )
+                        if refParamCount == 0 then
+                            break
+                        end
+
+                        progress:setCaption(string.format('Foto %d/%d: %s — closed-loop %d/%d (menerapkan koreksi)...', i, total, fileName, iter, maxClIters))
+                        local refWriteStatus = applySettingsToPhoto(catalog, photo, refinedClean, historyName)
+                        if refWriteStatus == 'executed' then
+                            clSummary.iterations = clSummary.iterations + 1
+                            currSettings = refinedClean
+                            finalAppliedSettings = refinedClean
+                            prevSwd = currSwd
+                            if tonumber(rInfo.predicted_swd) then
+                                clSummary.finalSwd = tonumber(rInfo.predicted_swd)
+                            end
+                            clSummary.reason = tostring(rInfo.reason or '')
+                            logger:infof('[%s] Closed-loop iter %d diterapkan (SWD %.3f -> pred %.3f)', fileName, iter, currSwd or 0, tonumber(rInfo.predicted_swd) or 0)
+                        else
+                            clSummary.reason = 'Gagal menerapkan koreksi closed-loop.'
+                            break
                         end
                     end
-                end, { timeout = 15 })
-
-                if writeStatus == 'executed' then
-                    photoOk = true
-                    appliedCount = appliedCount + 1
-                    if not firstAppliedSettings then
-                        firstAppliedSettings = applySettings
-                    end
-                    local skinApplied = (type(result.meta) == 'table') and result.meta.skin_protect_applied or false
-                    logger:infof(
-                        '[%d/%d] %s berhasil (%d slider, source=%s, skinProtect=%s, confidence=%s)',
-                        i,
-                        total,
-                        fileName,
-                        paramCount,
-                        lastSource,
-                        tostring(skinApplied),
-                        tostring(result.confidence)
-                    )
-                else
-                    photoErr = 'Lightroom menolak akses tulis katalog (status: ' .. tostring(writeStatus) .. ').'
                 end
+
+                photoOk = true
+                appliedCount = appliedCount + 1
+                if not firstAppliedSettings then
+                    firstAppliedSettings = finalAppliedSettings
+                end
+
+                local metaTbl = (type(result.meta) == 'table') and result.meta or {}
+                local skinApplied = metaTbl.skin_protect_applied or false
+                local skinFraction = metaTbl.skin_fraction or 0
+
+                if not firstReportInfo then
+                    firstReportInfo = {
+                        photoName = fileName,
+                        refName = refBaseName,
+                        source = lastSource,
+                        optimizerEnabled = userChoice.useOptimizer,
+                        strength = userChoice.strength,
+                        confidence = result.confidence,
+                        warnings = warningsList,
+                        skinProtectApplied = skinApplied,
+                        skinFraction = skinFraction,
+                        idolSkinGuard = metaTbl.idol_skin_guard or userChoice.idolSkinGuard,
+                        scene = metaTbl.scene,
+                        modifiers = metaTbl.modifiers,
+                        baselineSettings = baselinePayload,
+                        appliedSettings = finalAppliedSettings,
+                        closedLoop = clSummary,
+                    }
+                end
+
+                logger:infof(
+                    '[%d/%d] %s berhasil (source=%s, cl_iters=%d, skinProtect=%s, confidence=%s)',
+                    i,
+                    total,
+                    fileName,
+                    lastSource,
+                    clSummary.iterations,
+                    tostring(skinApplied),
+                    tostring(result.confidence)
+                )
             end)
 
-            -- Bersihkan temp per-foto segera agar penggunaan disk minimal saat batch 50+ foto
             LrTasks.pcall(LrFileUtils.delete, photoWorkDir)
 
             if canceled then
@@ -512,7 +648,7 @@ LrTasks.startAsyncTask(function()
             end
         end
 
-        -- 6. Simpan Develop Preset .xmp di folder "LookMatch" bila diminta (FR-14)
+        -- Simpan Develop Preset .xmp bila diminta (FR-14)
         local presetSavedInfo = nil
         local presetError = nil
         if userChoice.savePreset and firstAppliedSettings and not fatalError then
@@ -534,7 +670,7 @@ LrTasks.startAsyncTask(function()
         local avgSec = appliedCount > 0 and (elapsed / appliedCount) or 0
         local failedCount = #errorEntries
         logger:infof(
-            '=== LookMatch v0.5 selesai: %d berhasil, %d gagal, %d diproses dari %d, %d terkunci AI, durasi %.2fs ===',
+            '=== LookMatch v1.5 selesai: %d berhasil, %d gagal, %d diproses dari %d, %d terkunci AI, durasi %.2fs ===',
             appliedCount,
             failedCount,
             processedCount,
@@ -542,6 +678,21 @@ LrTasks.startAsyncTask(function()
             lockedCount,
             elapsed
         )
+
+        if firstReportInfo then
+            firstReportInfo.elapsedSeconds = elapsed
+            firstReportInfo.presetSavedInfo = presetSavedInfo
+            firstReportInfo.presetError = presetError
+            if total > 1 then
+                firstReportInfo.batchSummary = string.format(
+                    '%d berhasil, %d gagal dari %d foto (%.2f dtk/foto)',
+                    appliedCount,
+                    failedCount,
+                    total,
+                    avgSec
+                )
+            end
+        end
 
         local presetSummary = ''
         if presetSavedInfo then
@@ -555,7 +706,7 @@ LrTasks.startAsyncTask(function()
             presetSummary = '\nPeringatan preset gagal disimpan: ' .. presetError
         end
 
-        -- 7. Ringkasan batch matang di akhir ("18 berhasil, 2 gagal: ...")
+        -- 7. Tampilkan ringkasan / dialog Laporan Slider (FR-16)
         if appliedCount == 0 and (failedCount > 0 or fatalError) then
             local errBody = fatalError or formatErrorList(errorEntries, 8)
             LrDialogs.message(
@@ -589,33 +740,50 @@ LrTasks.startAsyncTask(function()
                 elapsed,
                 presetSummary
             )
-            LrDialogs.message('LookMatch Selesai dengan Peringatan', body, 'warning')
-        elseif total == 1 and not presetSavedInfo and not presetError then
-            local modeLabel = (lastSource == 'xmp') and 'XMP Asli' or 'Analisis Piksel'
-            LrDialogs.showBezel(
-                string.format('LookMatch diterapkan (%s, %d%%) — Ctrl+Z untuk batal', modeLabel, userChoice.strength),
-                3.0
-            )
+            if firstReportInfo then
+                local btn = LrDialogs.confirm('LookMatch Selesai dengan Peringatan', body, 'Lihat Laporan', 'Tutup')
+                if btn == 'ok' then
+                    Report.showDialog(firstReportInfo)
+                end
+            else
+                LrDialogs.message('LookMatch Selesai dengan Peringatan', body, 'warning')
+            end
+        elseif total == 1 and firstReportInfo then
+            if userChoice.showReport then
+                Report.showDialog(firstReportInfo)
+            else
+                local modeLabel = (lastSource == 'preset') and ('Idol: ' .. refBaseName)
+                    or ((lastSource == 'xmp') and 'XMP Asli' or 'Analisis Piksel + Optimizer')
+                LrDialogs.showBezel(
+                    string.format('LookMatch diterapkan (%s, %d%%) — Ctrl+Z untuk batal', modeLabel, userChoice.strength),
+                    3.0
+                )
+            end
         else
-            local modeLabel = (lastSource == 'xmp') and 'Metadata XMP Asli' or 'Analisis Piksel'
+            local modeLabel = (lastSource == 'preset') and ('Preset Idol: ' .. refBaseName)
+                or ((lastSource == 'xmp') and 'Metadata XMP Asli' or 'Analisis Piksel + Optimizer')
             local extra = lockedCount > 0 and string.format('\nDilewati (sedang diproses AI): %d foto', lockedCount) or ''
-            LrDialogs.message(
-                'LookMatch Selesai',
-                string.format(
-                    '%d berhasil, 0 gagal (%s, kekuatan %d%%).\n' ..
-                    'Durasi total: %.1f detik (%.2f detik/foto).%s%s\n\n' ..
-                    'History tercatat sebagai "%s". Tekan Ctrl+Z untuk membatalkan.',
-                    appliedCount,
-                    modeLabel,
-                    userChoice.strength,
-                    elapsed,
-                    avgSec,
-                    extra,
-                    presetSummary,
-                    historyName
-                ),
-                'info'
+            local body = string.format(
+                '%d berhasil, 0 gagal (%s, kekuatan %d%%).\n' ..
+                'Durasi total: %.1f detik (%.2f detik/foto).%s%s\n\n' ..
+                'History tercatat sebagai "%s". Tekan Ctrl+Z untuk membatalkan.',
+                appliedCount,
+                modeLabel,
+                userChoice.strength,
+                elapsed,
+                avgSec,
+                extra,
+                presetSummary,
+                historyName
             )
+            if firstReportInfo then
+                local btn = LrDialogs.confirm('LookMatch v1.5 Selesai', body, 'Lihat Laporan Slider', 'Tutup')
+                if btn == 'ok' then
+                    Report.showDialog(firstReportInfo)
+                end
+            else
+                LrDialogs.message('LookMatch v1.5 Selesai', body, 'info')
+            end
         end
     end)
 end, 'LookMatch')

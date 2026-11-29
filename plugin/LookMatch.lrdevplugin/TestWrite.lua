@@ -1,9 +1,9 @@
 --[[
     TestWrite.lua
-    Menu: "LookMatch: Test Write"
-    Menguji penulisan develop settings ke foto terpilih menggunakan
-    photo:applyDevelopSettings() di dalam catalog:withWriteAccessDo
-    dengan nama History "LookMatch Test".
+    Menu: "LookMatch Dev: Test Write"
+    Menguji penulisan develop settings (v1 + v2+ terverifikasi LrC 15.5 / PV 15.4)
+    ke foto terpilih menggunakan photo:applyDevelopSettings() di dalam
+    catalog:withWriteAccessDo dengan nama History "LookMatch Test".
 ]]
 
 local LrApplication = import 'LrApplication'
@@ -14,7 +14,7 @@ local LrTasks = import 'LrTasks'
 local logger = dofile(LrPathUtils.child(_PLUGIN.path, 'Logger.lua'))
 
 LrTasks.startAsyncTask(function()
-    logger:info("=== LookMatch: Test Write dimulai ===")
+    logger:info("=== LookMatch: Test Write (v1 + v2+) dimulai ===")
 
     local catalog = LrApplication.activeCatalog()
     local photo = catalog:getTargetPhoto()
@@ -32,16 +32,38 @@ LrTasks.startAsyncTask(function()
     local fileName = photo:getFormattedMetadata("fileName") or "photo"
     local fileFormat = photo:getRawMetadata("fileFormat") or "UNKNOWN"
 
-    -- Nilai uji terverifikasi Fase 0 (LrC 15.5, ProcessVersion 15.4):
-    -- Exposure +0.50 EV dan Color Grading Shadows (SplitToningShadowHue=200, SplitToningShadowSaturation=20)
+    -- Nilai uji terverifikasi LrC 15.5 (ProcessVersion 15.4): v1 + v2+ Presence, RGB Curves, Calibration, Effects
     local testSettings = {
         Exposure2012 = 0.5,
+        Clarity2012 = -15,
+        Texture = -6,
+        Dehaze = 6,
+        EnableToneCurve = true,
+        ToneCurveName2012 = "Custom",
+        ToneCurvePV2012Red = { 0, 4, 128, 130, 255, 255 },
+        ToneCurvePV2012Green = { 0, 0, 128, 128, 255, 252 },
+        ToneCurvePV2012Blue = { 0, 8, 128, 132, 255, 254 },
         EnableSplitToning = true,
         SplitToningShadowHue = 200,
         SplitToningShadowSaturation = 20,
+        EnableCalibration = true,
+        ShadowTint = 4,
+        RedHue = 2,
+        RedSaturation = -18,
+        GreenHue = 6,
+        GreenSaturation = -8,
+        BlueHue = -12,
+        BlueSaturation = 16,
+        EnableEffects = true,
+        PostCropVignetteAmount = -10,
+        PostCropVignetteMidpoint = 45,
+        PostCropVignetteFeather = 70,
+        GrainAmount = 10,
+        GrainSize = 25,
+        GrainFrequency = 50,
     }
 
-    logger:infof("Menerapkan Test Write pada %s (%s)", fileName, fileFormat)
+    logger:infof("Menerapkan Test Write (v1 + v2+) pada %s (%s)", fileName, fileFormat)
 
     local writeStatus = catalog:withWriteAccessDo("LookMatch Test", function()
         photo:applyDevelopSettings(testSettings, "LookMatch Test")
@@ -51,25 +73,48 @@ LrTasks.startAsyncTask(function()
 
     -- Baca kembali nilai setelah ditulis untuk verifikasi di log
     local afterSettings = photo:getDevelopSettings()
-    logger:infof(
-        "Verifikasi pasca-tulis -> Exposure2012=%s, SplitToningShadowHue=%s, SplitToningShadowSaturation=%s",
-        tostring(afterSettings.Exposure2012),
-        tostring(afterSettings.SplitToningShadowHue),
-        tostring(afterSettings.SplitToningShadowSaturation)
-    )
+    local checkKeys = {
+        "Exposure2012",
+        "Clarity2012",
+        "Texture",
+        "Dehaze",
+        "SplitToningShadowHue",
+        "SplitToningShadowSaturation",
+        "ShadowTint",
+        "RedHue",
+        "RedSaturation",
+        "GreenHue",
+        "GreenSaturation",
+        "BlueHue",
+        "BlueSaturation",
+        "PostCropVignetteMidpoint",
+        "PostCropVignetteFeather",
+        "GrainSize",
+        "GrainFrequency",
+    }
+
+    local verifiedLines = {}
+    for _, k in ipairs(checkKeys) do
+        local v = afterSettings[k]
+        logger:infof("Verifikasi pasca-tulis -> %s = %s", k, tostring(v))
+        table.insert(verifiedLines, string.format("• %s = %s", k, tostring(v)))
+    end
+
+    local hasRgbCurves = (type(afterSettings.ToneCurvePV2012Red) == "table")
+        and (type(afterSettings.ToneCurvePV2012Green) == "table")
+        and (type(afterSettings.ToneCurvePV2012Blue) == "table")
+    logger:infof("Verifikasi pasca-tulis -> ToneCurvePV2012{Red,Green,Blue} tables=%s", tostring(hasRgbCurves))
 
     LrDialogs.message(
-        "LookMatch: Test Write Selesai",
+        "LookMatch: Test Write (v2+) Selesai",
         string.format(
-            "Berhasil menerapkan setting uji ke: %s (%s)\n\n" ..
-            "Perubahan yang dikirim:\n" ..
-            "• Exposure2012 = +0.50\n" ..
-            "• Shadow Hue = 200, Shadow Sat = 20\n\n" ..
-            "Silakan cek:\n" ..
-            "1. Panel Develop > History (harus ada 'LookMatch Test')\n" ..
-            "2. Tekan Ctrl+Z satu kali untuk memastikan semua perubahan batal sekaligus.",
+            "Berhasil menerapkan setting uji v1 + v2+ ke: %s (%s)\n\n" ..
+            "Verifikasi baca-balik:\n%s\n• RGB Curves (R/G/B) = %s\n\n" ..
+            "Cek panel Develop > History ('LookMatch Test') lalu tekan Ctrl+Z 1× untuk membatalkan.",
             fileName,
-            fileFormat
+            fileFormat,
+            table.concat(verifiedLines, "\n"),
+            hasRgbCurves and "OK" or "TIDAK TERDETEKSI"
         ),
         "info"
     )

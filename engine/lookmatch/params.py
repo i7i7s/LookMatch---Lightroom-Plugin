@@ -27,6 +27,8 @@ class ParamSpec:
     safe_max: float | None = None
     safe_delta_from_baseline: float | None = None
     skin_safe_limit: float | None = None
+    idol_skin_safe_min: float | None = None
+    idol_skin_safe_max: float | None = None
     precision: int = 0
     choices: tuple[str, ...] | None = None
 
@@ -96,7 +98,10 @@ def _build_param_table() -> dict[str, ParamSpec]:
         ParamSpec("Shadows2012", "tone", "int", 0, -100, 100, -60, 60),
         ParamSpec("Whites2012", "tone", "int", 0, -100, 100, -60, 60),
         ParamSpec("Blacks2012", "tone", "int", 0, -100, 100, -60, 60),
-        # --- Presence: Global Saturation / Vibrance ---
+        # --- Presence: Global Saturation / Vibrance & v2+ Presence ---
+        ParamSpec("Texture", "presence", "int", 0, -100, 100, -35, 35),
+        ParamSpec("Clarity2012", "presence", "int", 0, -100, 100, -45, 45),
+        ParamSpec("Dehaze", "presence", "int", 0, -100, 100, -30, 30),
         ParamSpec("Vibrance", "saturation", "int", 0, -100, 100, -50, 50),
         ParamSpec("Saturation", "saturation", "int", 0, -100, 100, -50, 50),
         # --- Tone Curve (PV2012) ---
@@ -148,6 +153,15 @@ def _build_param_table() -> dict[str, ParamSpec]:
         ParamSpec("GrainAmount", "effects", "int", 0, 0, 100, 0, 40),
         ParamSpec("GrainSize", "effects", "int", 25, 0, 100, 0, 100),
         ParamSpec("GrainFrequency", "effects", "int", 50, 0, 100, 0, 100),
+        # --- Calibration (v2+, verified docs/develop-params.md §2G) ---
+        ParamSpec("EnableCalibration", "calibration", "bool", True),
+        ParamSpec("ShadowTint", "calibration", "int", 0, -100, 100, -25, 25),
+        ParamSpec("RedHue", "calibration", "int", 0, -100, 100, -35, 35),
+        ParamSpec("RedSaturation", "calibration", "int", 0, -100, 100, -45, 45),
+        ParamSpec("GreenHue", "calibration", "int", 0, -100, 100, -35, 35),
+        ParamSpec("GreenSaturation", "calibration", "int", 0, -100, 100, -45, 45),
+        ParamSpec("BlueHue", "calibration", "int", 0, -100, 100, -35, 35),
+        ParamSpec("BlueSaturation", "calibration", "int", 0, -100, 100, -45, 45),
         # --- XMP metadata control flag ---
         ParamSpec("AlreadyApplied", "xmp_meta", "bool", False),
     ]
@@ -155,6 +169,18 @@ def _build_param_table() -> dict[str, ParamSpec]:
     for band in config.HSL_BAND_NAMES:
         skin_limit = 15.0 if band in ("Red", "Orange") else None
         for prefix in ("HueAdjustment", "SaturationAdjustment", "LuminanceAdjustment"):
+            idol_min: float | None = None
+            idol_max: float | None = None
+            if band in ("Red", "Orange"):
+                if band == "Orange" and prefix == "SaturationAdjustment":
+                    idol_min = config.IDOL_SKIN_ORANGE_SAT_MIN
+                    idol_max = config.IDOL_SKIN_ORANGE_SAT_MAX
+                elif band == "Orange" and prefix == "LuminanceAdjustment":
+                    idol_min = config.IDOL_SKIN_ORANGE_LUM_MIN
+                    idol_max = config.IDOL_SKIN_ORANGE_LUM_MAX
+                else:
+                    idol_min = -config.IDOL_SKIN_HUE_LIMIT
+                    idol_max = config.IDOL_SKIN_HUE_LIMIT
             specs.append(
                 ParamSpec(
                     name=f"{prefix}{band}",
@@ -166,6 +192,8 @@ def _build_param_table() -> dict[str, ParamSpec]:
                     safe_min=-60,
                     safe_max=60,
                     skin_safe_limit=skin_limit,
+                    idol_skin_safe_min=idol_min,
+                    idol_skin_safe_max=idol_max,
                 )
             )
 
@@ -193,12 +221,29 @@ COLOR_GRADE_WHEEL_PAIRS: tuple[tuple[str, str], ...] = (
 
 # Canonical 5 UI slider groups (PRD §6 / FR-10) mapped to internal ParamSpec groups
 UI_GROUP_MAP: dict[str, tuple[str, ...]] = {
-    "tone": ("tone",),
+    "tone": ("tone", "presence"),
     "wb": ("wb",),
-    "color_grading": ("color_grading",),
+    "color_grading": ("color_grading", "calibration"),
     "hsl": ("hsl", "saturation"),
     "effects": ("effects",),
 }
+
+CALIBRATION_SLIDER_KEYS: tuple[str, ...] = (
+    "ShadowTint",
+    "RedHue",
+    "RedSaturation",
+    "GreenHue",
+    "GreenSaturation",
+    "BlueHue",
+    "BlueSaturation",
+)
+
+TONE_CURVE_KEYS: tuple[str, ...] = (
+    "ToneCurvePV2012",
+    "ToneCurvePV2012Red",
+    "ToneCurvePV2012Green",
+    "ToneCurvePV2012Blue",
+)
 
 
 def get_ui_group_keys() -> dict[str, list[str]]:
@@ -319,6 +364,7 @@ def clamp_param_value(
     baseline_value: Any | None = None,
     skin_protect: bool = False,
     use_safe_clamp: bool = True,
+    idol_skin_guard: bool = False,
 ) -> Any:
     """Clamp and coerce a single parameter value according to its ParamSpec."""
     if spec.kind == "bool":
@@ -354,9 +400,15 @@ def clamp_param_value(
             d_hi = base + spec.safe_delta_from_baseline
             lo = d_lo if lo is None else max(lo, d_lo)
             hi = d_hi if hi is None else min(hi, d_hi)
-        if skin_protect and spec.skin_safe_limit is not None:
-            lo = -spec.skin_safe_limit if lo is None else max(lo, -spec.skin_safe_limit)
-            hi = spec.skin_safe_limit if hi is None else min(hi, spec.skin_safe_limit)
+        if skin_protect:
+            if idol_skin_guard and (spec.idol_skin_safe_min is not None or spec.idol_skin_safe_max is not None):
+                if spec.idol_skin_safe_min is not None:
+                    lo = spec.idol_skin_safe_min if lo is None else max(lo, spec.idol_skin_safe_min)
+                if spec.idol_skin_safe_max is not None:
+                    hi = spec.idol_skin_safe_max if hi is None else min(hi, spec.idol_skin_safe_max)
+            elif spec.skin_safe_limit is not None:
+                lo = -spec.skin_safe_limit if lo is None else max(lo, -spec.skin_safe_limit)
+                hi = spec.skin_safe_limit if hi is None else min(hi, spec.skin_safe_limit)
 
     if lo is not None:
         num = max(lo, num)
@@ -444,6 +496,7 @@ def finalize_settings(
 
     # 3. Clamp every value to verified safe/SDK ranges
     use_safe = source != "xmp"
+    use_idol_guard = bool(opts.idol_skin_guard) or (source == "preset")
     final: dict[str, Any] = {}
     for key, val in scaled.items():
         spec = PARAM_SPECS[key]
@@ -454,11 +507,13 @@ def finalize_settings(
             baseline_value=base_val,
             skin_protect=skin_protect_active,
             use_safe_clamp=use_safe,
+            idol_skin_guard=use_idol_guard,
         )
 
     # 4. Keep companion flags consistent (docs/develop-params.md)
-    if "ToneCurvePV2012" in final:
-        if final["ToneCurvePV2012"] != list(config.TONE_DEFAULT_CURVE):
+    default_curve = list(config.TONE_DEFAULT_CURVE)
+    if any(k in final for k in TONE_CURVE_KEYS):
+        if any(k in final and final[k] != default_curve for k in TONE_CURVE_KEYS):
             final["EnableToneCurve"] = True
             final["ToneCurveName2012"] = "Custom"
         else:
@@ -473,6 +528,9 @@ def finalize_settings(
         if sat_key in final
     ):
         final.setdefault("EnableSplitToning", True)
+
+    if any(final.get(cal_key, 0) != 0 for cal_key in CALIBRATION_SLIDER_KEYS if cal_key in final):
+        final.setdefault("EnableCalibration", True)
 
     if any(k.startswith(("HueAdjustment", "SaturationAdjustment", "LuminanceAdjustment")) and final[k] != 0 for k in final):
         final.setdefault("EnableColorAdjustments", True)

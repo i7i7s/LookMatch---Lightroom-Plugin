@@ -77,12 +77,17 @@ def sliced_wasserstein_3d(
     b = _subsample_points(pts_b, max_samples, seed + 1)
     dirs = _unit_directions_3d(num_projections, seed + 2)
 
-    proj_a = a @ dirs.T  # (Na, K)
-    proj_b = b @ dirs.T  # (Nb, K)
+    proj_a = np.ascontiguousarray(dirs @ a.T)  # (K, Na)
+    proj_b = np.ascontiguousarray(dirs @ b.T)  # (K, Nb)
+
+    if proj_a.shape[1] == proj_b.shape[1]:
+        u_s = np.sort(proj_a, axis=1)
+        v_s = np.sort(proj_b, axis=1)
+        return float(np.mean(np.abs(u_s - v_s)))
 
     total = 0.0
     for k in range(num_projections):
-        total += _wasserstein_1d(proj_a[:, k], proj_b[:, k])
+        total += _wasserstein_1d(proj_a[k], proj_b[k])
     return total / float(num_projections)
 
 

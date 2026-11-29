@@ -34,11 +34,13 @@ htmlcov/
 .venv/
 venv/
 env/
+dist/
 engine/build/
 engine/dist/
 engine/dist_onedir/
 engine/dist_onefile/
 plugin/LookMatch.lrdevplugin/bin/
+plugin/LookMatch.lrplugin/
 *.spec
 
 # Temporary files & dumps
@@ -47,3 +49,9 @@ tmp/
 *.tmp
 *.log
 dump_*.json
+
+# Phase 5 research (Deep Preset: non-commercial license, never commit/bundle)
+research/phase5/.venv/
+research/phase5/models/
+research/phase5/third_party/
+research/phase5/output/

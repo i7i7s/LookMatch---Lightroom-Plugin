@@ -12,14 +12,17 @@ from lookmatch.cache import load_ref_cache, save_ref_cache
 from lookmatch.estimators.color_grading import estimate_color_grading
 from lookmatch.estimators.effects import estimate_effects
 from lookmatch.estimators.hsl import estimate_hsl
+from lookmatch.estimators.presence_rgb import estimate_clarity, estimate_rgb_curves_residual
 from lookmatch.estimators.saturation import estimate_saturation
 from lookmatch.estimators.skin import detect_skin_mask
 from lookmatch.estimators.tone import estimate_tone
 from lookmatch.estimators.white_balance import estimate_white_balance
+from lookmatch.idol_presets import apply_quick_modifiers
 from lookmatch.io import ImageLoadError, LoadedImage, from_rgb_array, load_image
 from lookmatch.metrics import compute_zone_swd, reduction_percent
 from lookmatch.optimizer import optimize_from_v1, refine_rendered_settings
 from lookmatch.params import finalize_settings, get_ui_group_keys
+from lookmatch.scene_adapt import detect_target_scene
 from lookmatch.simulate import (
     apply_color_grading_stage,
     apply_saturation_stage,
@@ -188,12 +191,25 @@ def analyze_images(
         effects_settings, _ = estimate_effects(ref_img, target_img)
         raw_settings.update(effects_settings)
 
+    # Step 8a (Phase 5B-1, optional): v2+ Clarity2012 & residual RGB channel curves
+    if opts.estimate_v2 and opts.group_enabled("tone"):
+        clarity_est = estimate_clarity(ref_img, target_img)
+        if clarity_est != 0:
+            raw_settings["Clarity2012"] = clarity_est
+        rgb_curves = estimate_rgb_curves_residual(
+            ref_img,
+            work_img,
+            ref_skin_mask=ref_skin_mask,
+            target_skin_mask=tgt_skin_mask,
+        )
+        if rgb_curves:
+            raw_settings.update(rgb_curves)
+
     # Step 8b: Differentiable Simulator Optimization initialized from v1 (PRD §9.3)
     opt_meta: dict[str, Any] = {
         "enabled": bool(opts.optimize),
         "improved": False,
         "iterations": 0,
-        "elapsed_s": 0.0,
     }
     if opts.optimize:
         opt_res = optimize_from_v1(
@@ -212,10 +228,21 @@ def analyze_images(
             "enabled": True,
             "improved": opt_res.improved,
             "iterations": opt_res.iterations,
-            "elapsed_s": opt_res.elapsed_s,
             "initial_loss": opt_res.initial_loss,
             "final_loss": opt_res.final_loss,
         }
+
+    # Step 8c (Phase 5B-4): Composable Quick Effect Modifiers on Reference mode
+    scene_meta: dict[str, Any] | None = None
+    mod_meta: dict[str, Any] | None = None
+    if opts.has_active_modifiers():
+        scene_profile = detect_target_scene(target_img)
+        scene_meta = scene_profile.to_dict()
+        raw_settings, mod_meta = apply_quick_modifiers(
+            raw_settings=raw_settings,
+            options=opts,
+            scene_info=scene_meta,
+        )
 
     # Step 9: Post-processing (strength, clamp, key verification)
     final_settings, warnings = finalize_settings(
@@ -229,18 +256,25 @@ def analyze_images(
 
     confidence = round(max(config.CONFIDENCE_MIN_VALUE, min(1.0, confidence)), 2)
 
+    meta_out: dict[str, Any] = {
+        "skin_fraction": tgt_skin_fraction,
+        "skin_protect_applied": skin_protect_active,
+        "idol_skin_guard": bool(opts.idol_skin_guard),
+        "group_keys": get_ui_group_keys(),
+        "optimizer": opt_meta,
+    }
+    if mod_meta is not None:
+        meta_out["modifiers"] = mod_meta
+    if scene_meta is not None:
+        meta_out["scene"] = scene_meta
+
     return {
         "version": config.SCHEMA_VERSION,
         "source": "pixel",
         "confidence": confidence,
         "settings": final_settings,
         "warnings": warnings,
-        "meta": {
-            "skin_fraction": tgt_skin_fraction,
-            "skin_protect_applied": skin_protect_active,
-            "group_keys": get_ui_group_keys(),
-            "optimizer": opt_meta,
-        },
+        "meta": meta_out,
     }
 
 
